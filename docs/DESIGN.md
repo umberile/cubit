@@ -1,0 +1,233 @@
+# cubit: design
+
+*cubit* is a working title. The angel in Revelation 21 measures the city in cubits, and so does this engine.
+
+Every section is marked so that ideas are not mistaken for decisions:
+
+- **Decided**: agreed, and the engine relies on it.
+- **Proposed**: my recommendation, open to change.
+- **Open**: needs an answer before the milestone that uses it.
+
+---
+
+## 1. The game in a paragraph · Proposed
+
+The universe has ended. One structure is left: a cube more than two thousand kilometres on a side, built so that nothing inside it would ever decay. It has kept that promise for longer than there were stars, by spending a reserve that cannot be refilled. Its twelve gates have never shut. You walk in through one of them: a ragged, ordinary human being, warm, shedding and unclassifiable. The city does not hate you. It has simply never had to spend this much on anyone.
+
+## 2. Pillars · Proposed
+
+Use these to settle arguments. A feature that serves none of them is cut.
+
+1. **You are the leak.** Your body is the central mechanic. Warmth, breath and dirt cost the city something, and you can watch the bill.
+2. **Perfection is the threat.** The bright places are dangerous because they are flawless. The dark ones are dangerous because nobody is paying for them.
+3. **Scale you can feel.** What you can see, you can reach. Distance is real, and nothing is a painted backdrop.
+4. **Mercy with a cost.** The angels are sincere. Every kindness they do you makes you less yourself.
+
+## 3. The city
+
+### Measurements · Decided
+
+| | Revelation | In the engine |
+|---|---|---|
+| Edge of the cube | 12,000 stadia | 2,220 km |
+| One stadion | 400 cubits | 185 m, one grid cell |
+| One cubit | | 0.4625 m |
+| Gates | 12, never shut | three in each side wall |
+| Foundations | 12, each a gemstone | the lowest 144 stadia |
+
+There is **one city**, the same for every player, generated from a fixed seed. Landmarks will be built by hand and set into it. Players can compare notes, and a secret found by one person exists for everyone.
+
+### Three layers · Proposed
+
+- **The Upper City.** White stone, gold and stillness. There is no sun and no night: light comes from the centre of the city, so the way inward is always brighter and the way out is always darker. That makes the light itself a compass.
+- **The Street.** Pure gold, like transparent glass. It is a floor for those who belong and a lid for everyone else.
+- **The Foundations.** Everything below the street that is no longer worth powering. Red jasper, rot, dead mains and cables. This is where you can live, because nothing here is watching closely.
+
+### The twelve foundations as deep biomes · Proposed
+
+In Revelation's order, from the top down. Each is about 2.2 km thick, and each stone does a job that has started to fail.
+
+| # | Stone | What it did | What it is like now |
+|---|---|---|---|
+| 1 | Jasper | Carried weight | Red caverns, slow collapse, crystal growing back through the machinery |
+| 2 | Sapphire | Remembered | Archives that replay the past in light |
+| 3 | Chalcedony | Moved air | Endless wind through banded halls |
+| 4 | Emerald | Grew things | The last garden, and it is not doing well |
+| 5 | Sardonyx | Sorted | Conveyors and layers, still sorting |
+| 6 | Carnelian | Made bodies | Where citizens were finished |
+| 7 | Chrysolite | Caught light | Blinding mirrored shafts |
+| 8 | Beryl | Held water | A drowned layer |
+| 9 | Topaz | Kept heat | The only warm place, and so a crowded one |
+| 10 | Chrysoprase | Dissolved waste | Where unclean things were sent |
+| 11 | Jacinth | Kept time | Seconds have different lengths here |
+| 12 | Amethyst | Holds the reserve | The bottom of everything |
+
+The first release should fully build **one** foundation (jasper) and hint at the rest.
+
+## 4. Playing it
+
+### The loop · Proposed
+
+1. **Survive below.** Warmth, water and food, found in places that are failing.
+2. **Climb.** The upper city holds what you need: power cells, medicine, keys, answers.
+3. **Leave a trail.** Everything you touch is disturbed, and the disturbance spreads.
+4. **Choose.** Clean up after yourself, let a district fail, or feed it from the reserve.
+5. **Get out before you are corrected.**
+
+### Power and entropy · Proposed
+
+Every district (8 × 8 × 8 cells, about 1.5 km across) holds two numbers:
+
+- **Power**: how much it receives.
+- **Disorder**: how far it has slipped from perfect.
+
+Disorder always rises. Power pushes it back down, and the price comes out of the **reserve**, a single number for the whole city that never goes up. Disorder also seeps into neighbouring districts, so a failure spreads unless somebody pays to stop it.
+
+| State | What you see | What it means |
+|---|---|---|
+| Kept | White, silent, symmetrical | No shelter, no food, every trace shows |
+| Strained | Hairline cracks, a hum, a light that takes a moment | Doors hesitate and angels hurry |
+| Failing | Colour appears: rust, damp, moss | Things to eat, places to hide, things that fall |
+| Dark | Jasper, cable, your lamp | No angels, and no help |
+
+The important consequence is that **decay is where life is**. A perfect district has nothing in it for you.
+
+There are about 3.4 billion districts, so they cannot all be simulated one by one. Districts near the player run in full. The rest are grouped into ever larger blocks that only track totals. The reserve is always exact.
+
+### You are a leak · Proposed
+
+There is no stealth meter. You add disorder to the district you stand in: more when you are warm, bleeding, running or carrying something rotten, and less when you are cold, washed and still. Angels follow disorder uphill to its source. Hiding means not being the untidiest thing in the room, which makes a filthy room the best place to hide.
+
+### Angels · Proposed
+
+Maintenance intelligences. They speak gently and never lie.
+
+- **Measurers** find you. They hold a gold rod to things and record how far off they are.
+- **Menders** fix you.
+- **Keepers** stand at the gates. They have not moved for a very long time.
+- **The Choir** decides what the reserve is spent on. It is asking itself whether you are worth it.
+
+Violence is possible but self-defeating, because a broken angel is a large, bright spill of disorder and more will come.
+
+### Healing makes you like them · Proposed
+
+You cannot die here, because death is untidy. When you fall, you wake up mended.
+
+Each repair raises your **likeness**, from 0 to 12. Each step gives something and takes something, permanently:
+
+- You stop feeling cold, and you stop leaving footprints.
+- Doors begin to open for you, and moss dies where you walk.
+- You no longer need to eat, and you can no longer taste.
+- You can read their writing, and you lose the colour red. The underlayer becomes nearly invisible to you.
+
+At 12 you are a citizen: perfect, content, and no longer a player. That is the losing state, and it is presented as a happy ending.
+
+There is a slower alternative. You can treat yourself with scavenged things, which leaves scars and weakness but no likeness.
+
+### Endings · Proposed
+
+- **Seal it.** Shut the gates that never shut. The city lasts almost forever, unchanging, with nobody in it who would mind.
+- **Spend it.** Put the whole reserve into one new beginning. The city goes dark, and something else starts.
+- **Be mended.** Reach 12.
+- **Walk out.** The gate is open. It always was.
+
+---
+
+## 5. Look and sound
+
+### Art direction · Open
+
+The current picture is a placeholder that happens to be bright. The next milestone is a **style lab**: one scene, one camera path, five styles on keys 1 to 5. They differ in shape, material and light as well as color.
+
+| Style | Shapes | Materials | Light |
+|---|---|---|---|
+| **Basilica** | Arches, piers, ornament at every scale (today's look) | White stone, polished gold | Soft light from the centre, haze |
+| **Monolith** | Sheer masses, no ornament, impossible overhangs | One matte material | One hard light, shafts, true black shadow |
+| **Engraving** | The same masses, cut with deep relief | Ink and paper: hatching that follows the surface, after Doré | Light is where the lines stop |
+| **Lattice** | Faceted crystal, everything built from prisms | Translucent, refracting, lit from within | The structure is the lamp |
+| **Ossuary** | Grown and not built: ribs, sockets, no straight lines | Pearl, wax, bone, wet jasper | Dim, close, light passing through thin walls |
+
+The style may also be a mechanic. If the upper city and the underlayer end up in different styles, likeness could blend one into the other as you change.
+
+### Sound · Proposed
+
+The upper city should be nearly silent, with one very low chord that gets purer as a district gets more perfect. Your own breathing is the loudest thing there. The underlayer drips, ticks and groans.
+
+---
+
+## 6. Engine
+
+### Decided
+
+| Question | Choice | Why | The case against |
+|---|---|---|---|
+| Platform | Windows | Your decision | Rules out Steam Deck and Mac for now |
+| Hardware floor | GTX 1660 / RX 5600 class | Your decision | No ray tracing to lean on for gems and gold |
+| Players | One | Your decision. It suits the premise and simplifies everything | Co-op would be very hard to add later |
+| World changes | State, plus modular edits | Your decision | Players cannot dig through walls |
+| City | One fixed seed | Your decision | Less replay value |
+| Language | Rust | The engine is mostly concurrent streaming over shared data, where Rust rules out whole classes of crash | C++ has more graphics sample code and more people who know it |
+| Graphics API | Vulkan 1.3 | Explicit control. The same renderer also runs without a GPU on a build machine, so every change can be checked from a picture | Direct3D 12 has better tools on Windows |
+| Shaders | GLSL, compiled into the program at build time | Nothing extra to install | Slang and HLSL are nicer for large shader sets |
+
+Libraries in use: `ash` (Vulkan bindings), `gpu-allocator` (memory), `winit` (window and input), `glam` (maths), `png`, and `glslang` (shader compiler, build only).
+
+### Scale
+
+A 32-bit float can only place things to within about 12 cm at the edge of the city, which would make everything shake. So:
+
+- World positions are 64-bit. Generation and rendering work in 32-bit **relative to a nearby origin**. The camera is subtracted exactly once, in `Renderer::prepare`.
+- Depth is stored reversed with no far limit, so a doorknob and a wall 12 km away both sort correctly.
+- A test checks that a one-millimetre step survives at the far corner of the city.
+
+### Generation
+
+- The city is built from a few **shapes** placed as instances. Each piece is 36 bytes on the GPU.
+- Detail comes in three **tiers** that only ever add to each other. Distant views use the first tier, so there is no separate simplification step.
+- Generation uses integer hashing and basic arithmetic only. Functions such as `sin` give slightly different answers on different machines, and everyone must get the same city. A test fingerprints the result.
+
+*Today* this covers one slice: the nave behind an eastern gate and the depth under it. *Next* comes a plan for the whole cube, worked out from large to small: layer, ward, district, hall, cell. Any place can then be generated without generating its surroundings.
+
+### Streaming
+
+Worker threads generate the nearest missing chunks first. Uploads to the GPU are capped per frame, so arriving at a new place cannot cause a hitch. New detail grows out of the surface it belongs to, and so does not pop in.
+
+### Edits and saves · Proposed
+
+A save is a list of differences from the generated city: piece *n* of cell *c* removed, sealed, moved or replaced, plus the state of every district that has been touched. Saves stay small, but **any change to the generator can invalidate them**. Before the first public build the generator gets a version number, and old versions are kept.
+
+### Light
+
+The city has no sun, so there are no sun shadows. Light comes from a direction (the centre) and from surfaces. Ambient occlusion, fog and glow do most of the work.
+
+- *Now*: directional ambient light, screen-space occlusion, ray-marched fog, bloom, and the player's lamp.
+- *Later*: a volume of light probes driven by district power, so a failing district actually goes dark; shadows for the lamp; fog that responds to local lights; real refraction in gems. Ray tracing only as an option.
+
+### Layout
+
+```
+crates/world    the city: measurements, generation, streaming decisions. No graphics.
+crates/render   Vulkan. Knows about pieces and light, not about the game.
+crates/game     window, input, camera, and later the player, angels and simulation.
+```
+
+---
+
+## 7. Risks
+
+| Risk | What to do about it |
+|---|---|
+| **Vast but boring.** The usual failure of procedural worlds. | One foundation done well before a second. Landmarks by hand. Scale is a mood and needs events inside it. |
+| **Custom engine swallows the game.** | Every milestone ends in something playable. No engine feature without a use in the current milestone. |
+| **Blinding white hurts to look at.** | Exposure is a setting from the start. Kept districts get visual rest. Test with real people. |
+| **Performance is unproven.** So far it has only run on a software renderer. A typical view is about 11 million triangles. | Measure on real hardware in the next milestone. Culling hidden geometry on the GPU is the planned remedy. |
+| **Losing abilities feels like punishment.** | Every step must be tempting. Prototype likeness early, with only three steps. |
+| **Religious source material.** | Take it seriously. The city is sincere, never a joke about faith. |
+
+## 8. Open questions
+
+1. Which art style, or which pair?
+2. Are there other people, or signs that there were? The premise is lonelier without them.
+3. Does the game ever speak in text, or is everything shown?
+4. How long should one playthrough last?
+5. Is there any combat, or only consequences?

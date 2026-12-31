@@ -1,0 +1,68 @@
+# Roadmap
+
+Each milestone ends in something you can run and judge. No dates: the order matters more, and each step can change the ones after it.
+
+## M0: First light · done
+
+A window, a free camera and one slice of the city.
+
+- [x] 64-bit world positions, camera-relative rendering, unlimited view depth
+- [x] Deterministic generation in three tiers of detail
+- [x] Background streaming
+- [x] White upper city, red underlayer, one open gate, and nothing beyond it
+- [x] Pictures without a window (`--shot`), for checking changes automatically
+- [ ] Frame rate measured on a real graphics card
+
+## M1: Style lab · next
+
+One scene and five 3D styles you can switch between while standing in it: Basilica, Monolith, Engraving, Lattice and Ossuary. See [the design doc](DESIGN.md#art-direction--open).
+
+- Shape sets, materials and lighting become data that a style can replace
+- The same camera path in every style, and a side-by-side picture of all five
+- Timing on screen, for the CPU and GPU
+
+**Done when** you have picked a direction.
+
+## M2: A body
+
+- Walking, falling, climbing and colliding, at any distance from the origin
+- The lamp casts shadows
+- First sound: breath, footsteps, the chord
+- Settings: exposure, field of view, mouse, resolution
+
+**Done when** walking from the street down into the dark is frightening without any enemies.
+
+## M3: The whole city
+
+- A plan of the entire cube, from large to small. Any point inside can be visited
+- All twelve gates and the outlines of the twelve foundations
+- Hiding what cannot be seen, on the GPU
+- Modular edits: break, seal, reroute, rebuild. Saving and loading them
+- A versioned generator
+
+**Done when** you can travel from a gate to anywhere, change something, quit, and find it changed.
+
+## M4: Power and entropy
+
+- Districts with power, disorder and a shared reserve that only falls
+- Light, material and sound all follow a district's state
+- You add disorder just by being there
+- Far districts simulated in groups
+
+**Done when** you can kill a district by living in it, and see it happen.
+
+## M5: Angels and likeness
+
+- Measurers and Menders, following disorder to its source
+- Being mended: a first three steps of likeness, each a real trade
+- The slower way to heal
+
+**Done when** a tester hesitates before accepting help.
+
+## M6: Jasper
+
+The first foundation, complete from the street to its floor. Survival needs, a few hand-built landmarks, and a beginning and an end. This is the first version for strangers to play.
+
+## Later
+
+The other foundations, all twelve steps of likeness, the Choir, the endings.

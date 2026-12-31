@@ -1,0 +1,28 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked
+      - name: Gather the files to hand out
+        shell: bash
+        run: |
+          mkdir dist
+          cp target/release/cubit.exe README.md LICENSE LICENSE-CONTENT.md dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cubit-windows
+          path: dist
+          if-no-files-found: error

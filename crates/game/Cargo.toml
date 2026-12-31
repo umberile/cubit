@@ -1,0 +1,16 @@
+[package]
+name = "cubit"
+description = "A first-person game inside the last city."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+cubit-world = { path = "../world" }
+cubit-render = { path = "../render" }
+glam.workspace = true
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11"] }
+png = "0.18"
