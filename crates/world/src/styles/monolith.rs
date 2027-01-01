@@ -5,6 +5,8 @@
 //! slots in the outer wall, pass between the monoliths of the south wall, and land on the street
 //! and the north wall. So the south is a silhouette, and the north is the screen.
 //!
+//! Two spheres stand on the axis of the gate: one inside, in the light, and one outside, in the void.
+//!
 //! Lengths along the nave are in cells inward from the gate; everything else is in metres.
 
 use crate::build::*;
@@ -21,6 +23,8 @@ use Material::*;
 enum Material {
     Stone = 0,
     Ember = 1,
+    /// The same stone, on a curve.
+    Round = 2,
 }
 
 impl From<Material> for u8 {
@@ -53,7 +57,7 @@ const NORTH: u64 = 1;
 // Light
 
 /// Where sunlight crosses the nave: stretches of the lower south wall left open for it.
-const SHEETS: [[f32; 2]; 6] = [[1.08, 3.0], [5.2, 5.65], [9.95, 14.4], [16.2, 16.8], [18.6, 19.6], [22.0, 23.0]];
+const SHEETS: [[f32; 2]; 6] = [[1.08, 3.0], [5.2, 5.6], [7.7, 13.4], [15.2, 15.8], [18.6, 19.6], [22.0, 23.0]];
 /// Further in, the way ahead is bright: openings of this width repeat with this period.
 const FAR_FROM: f32 = 25.0;
 const FAR_PERIOD: f32 = 5.0;
@@ -61,16 +65,29 @@ const FAR_OPEN: f32 = 2.6;
 /// Cells inward that the sun's rays shift for every metre they travel across the nave.
 const SHIFT: f32 = 0.35 / 0.55 / CELL;
 
-/// The part of `a..b` that is open to the sun, in cells inward as measured at the lower south wall.
-/// Openings are widened by `margin` at either end.
-fn sheet(a: f32, b: f32, margin: [f32; 2]) -> Option<[f32; 2]> {
+/// The parts of `a..b` that are open to the sun, in order. All in cells inward, as measured at the
+/// lower south wall. Openings are widened by `margin` at either end, and so may overlap.
+fn sheets(a: f32, b: f32, margin: [f32; 2]) -> impl Iterator<Item = [f32; 2]> {
     let far = FAR_FROM + ((a - FAR_FROM) / FAR_PERIOD).floor() * FAR_PERIOD;
     SHEETS
         .into_iter()
-        .chain((far >= FAR_FROM).then_some([far, far + FAR_OPEN]))
-        .chain((far + FAR_PERIOD >= FAR_FROM).then_some([far + FAR_PERIOD, far + FAR_PERIOD + FAR_OPEN]))
-        .map(|[lo, hi]| [(lo - margin[0]).max(a), (hi + margin[1]).min(b)])
-        .find(|[lo, hi]| hi > lo)
+        .chain([0.0, 1.0].map(|i| far + i * FAR_PERIOD).into_iter().filter(|at| *at >= FAR_FROM).map(|at| [at, at + FAR_OPEN]))
+        .map(move |[lo, hi]| [(lo - margin[0]).max(a), (hi + margin[1]).min(b)])
+        .filter(|[lo, hi]| hi > lo)
+}
+
+/// Calls `build` for what is left of `a..b` around the openings.
+fn around(a: f32, b: f32, openings: impl Iterator<Item = [f32; 2]>, mut build: impl FnMut(f32, f32)) {
+    let mut from = a;
+    for [lo, hi] in openings {
+        if lo > from + 0.5 {
+            build(from, lo);
+        }
+        from = from.max(hi);
+    }
+    if b > from + 0.5 {
+        build(from, b);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -150,7 +167,7 @@ fn inner_wall(f: &mut Frame, cell: IVec3, g: i32, side: u64) {
         }
         return;
     }
-    if side > NORTH && cell.z >= 2 && cell.y >= 4 {
+    if side > NORTH && cell.z >= 2 && cell.y >= 2 {
         // Streets to the south lose their upper walls and lie open to the sun.
         return;
     }
@@ -163,9 +180,9 @@ fn inner_wall(f: &mut Frame, cell: IVec3, g: i32, side: u64) {
     let (low, high) = if side == SOUTH { (begins, ends) } else { (ends, begins) };
     let a = if low { -H + SLOT / 2.0 } else { -LAP };
     let b = if high { H - SLOT / 2.0 } else { LAP };
-    if let Some([from, to]) = gap(cell, g, depth).filter(|_| side == SOUTH) {
-        slab(f, a, from, depth);
-        slab(f, to, b, depth);
+    let mut sunny = gaps(cell, g, depth).filter(|_| side == SOUTH).peekable();
+    if sunny.peek().is_some() {
+        around(a, b, sunny, |from, to| slab(f, from, to, depth));
     } else if (side, g, cell.y) == (NORTH, 4, 0) {
         // In the light, straight ahead on the right when you come in: something to measure by.
         pierced(f, [a, b], depth, 8.0, -46.0, 7.4);
@@ -177,15 +194,16 @@ fn inner_wall(f: &mut Frame, cell: IVec3, g: i32, side: u64) {
     }
 }
 
-/// The opening for the sun in a cell of the south wall, in metres from the middle of the cell, when
+/// The openings for the sun in a cell of the south wall, in metres from the middle of the cell, when
 /// the wall there stands out by `depth`.
-fn gap(cell: IVec3, g: i32, depth: f32) -> Option<[f32; 2]> {
-    if g < 1 || !(1..=2).contains(&cell.z) || !(1..city::UPPER_VAULT - 1).contains(&cell.y) {
-        return None;
-    }
+fn gaps(cell: IVec3, g: i32, depth: f32) -> impl Iterator<Item = [f32; 2]> {
     let start = g as f32 + (cell.z - 1) as f32 * CELL * SHIFT;
-    // The rays cross the thickness of the wall at a slant, so the opening is wider than the sheet.
-    sheet(start, start + 1.0, [THICK * SHIFT, depth * SHIFT]).map(|s| s.map(|at| (at - start - 0.5) * CELL))
+    // The rays cross the thickness of the wall at a slant, so the opening is wider than the sheet. It is
+    // a little wider still, or its edges would catch the light as broken white lines.
+    const SPARE: f32 = 0.05;
+    sheets(start, start + 1.0, [THICK * SHIFT + SPARE, depth * SHIFT + SPARE])
+        .filter(move |_| g >= 1 && (1..=2).contains(&cell.z) && (1..city::UPPER_VAULT - 1).contains(&cell.y))
+        .map(move |s| s.map(|at| (at - start - 0.5) * CELL))
 }
 
 fn floor(f: &mut Frame, cell: IVec3, g: i32, ceiling: bool) {
@@ -193,54 +211,47 @@ fn floor(f: &mut Frame, cell: IVec3, g: i32, ceiling: bool) {
         return;
     }
     // The ledge where the nave widens must not stand in the sun's way.
-    let open = if !ceiling && cell.y == city::LOWER_VAULT { gap(cell, g, 0.0) } else { None };
-    let [from, to] = open.unwrap_or([LAP, LAP]);
-    for [a, b] in [[-LAP, from], [to, LAP]] {
-        if b - a > 0.5 {
-            f.put(BOX, Stone, [-(a + b) / 2.0, 0.0, -20.0], [(b - a) / 2.0, LAP, 20.0]);
-        }
-    }
+    let sunny = gaps(cell, g, 0.0).filter(|_| !ceiling && cell.y == city::LOWER_VAULT);
+    around(-LAP, LAP, sunny, |a, b| f.put(BOX, Stone, [-(a + b) / 2.0, 0.0, -20.0], [(b - a) / 2.0, LAP, 20.0]));
 }
 
 // ---------------------------------------------------------------------------------------------
 // Outside
 
-/// Vertical masses of the outer wall: from and to (cells north, then south, of the gate), lowest
-/// cell, and how far they stand out.
-const OUTER: [(i32, i32, i32, f32); 7] = [
-    (-7, -5, -2, 170.0),
-    (-9, -8, -40, 60.0),
-    (-14, -10, 3, 330.0),
-    (-17, -15, -40, 90.0),
-    (-24, -18, -6, 240.0),
-    (8, 8, -40, 130.0),
-    (12, 15, 2, 100.0),
-];
+/// From this cell northwards, and from this one upwards, the whole outer wall stands out by this many
+/// metres. The shadow of its edge ends just above the gate.
+const BROW: (i32, i32, f32) = (1, 6, 255.0);
+/// Cells north of the gate where a slot runs down the outer wall, for as far as it goes.
+const OUTER_SLOTS: [i32; 5] = [-6, -8, -14, -21, -24];
+const OUTER_SLOT: f32 = 22.0;
 
 fn outer_wall(f: &mut Frame, cell: IVec3) {
     if (2..4).contains(&cell.z) && (1..5).contains(&cell.y) {
         return window(f, cell);
     }
-    let depth = OUTER
-        .iter()
-        .find(|(from, to, foot, _)| (*from..=*to).contains(&cell.z) && cell.y >= *foot)
-        .map_or(0.0, |m| m.3);
+    if cell.z <= BROW.0 && cell.y >= BROW.1 {
+        return slab(f, -LAP, LAP, BROW.2);
+    }
     if cell.y >= 7 && cell.z >= 4 {
         // Where the sheets of light come in. X of the outer wall runs north.
         let south = (cell.z as f32 + 0.5) * CELL;
         let at = |z: f32| (z - NAVE) * SHIFT;
-        if let Some([a, b]) = sheet(at(south - CELL), at(south), [THICK / CELL, 0.0]) {
-            let u = |s: f32| south - H - (s / SHIFT + NAVE);
-            slab(f, -LAP, u(b), 0.0);
-            slab(f, u(a), LAP, 0.0);
+        let u = |s: f32| south - H - (s / SHIFT + NAVE);
+        let mut sunny = sheets(at(south - CELL), at(south), [THICK / CELL, 0.0]).map(|s| s.map(|at| -u(at))).peekable();
+        if sunny.peek().is_some() {
+            around(-LAP, LAP, sunny, |a, b| slab(f, -b, -a, 0.0));
             return;
         }
     }
-    if f.rng.chance(0.03) {
-        let (u, v) = (f.rng.range(-50.0, 50.0), f.rng.range(-60.0, 60.0));
-        return pierced(f, [-LAP, LAP], depth, u, v, 14.8);
+    if OUTER_SLOTS.contains(&cell.z) {
+        slab(f, -LAP, LAP, 20.0 - THICK);
+        return slab(f, OUTER_SLOT - H, LAP, 0.0);
     }
-    slab(f, -LAP, LAP, depth);
+    if cell.z == -3 {
+        // One small opening every stadion, all the way down. They are what the wall is measured by.
+        return pierced(f, [-LAP, LAP], 0.0, 0.0, 0.0, 14.8);
+    }
+    slab(f, -LAP, LAP, 0.0);
 }
 
 /// The one opening beside the gate. It is placed so that the sun falls on the street at the spot
@@ -316,30 +327,51 @@ fn free(f: &mut Frame, cell: IVec3, g: i32) {
             mass(f, cell, [x, x + 1.0], [-20.0, 0.0], [NAVE - WALKWAY, NAVE]);
         }
     }
+    if (cell.y, g) == (5, -18) {
+        // The other sphere was left outside. It fills the gate for anyone who looks back.
+        f.put(SPHERE, Round, [0.0, 0.0, 40.0], [600.0; 3]);
+    }
     if g > 0 && cell.y < 0 {
         underlayer(f, cell, g);
     }
     if cell.y != 0 || g <= 0 {
         return;
     }
+    if g >= MOVEMENT && g.rem_euclid(MOVEMENT) == 12 {
+        return landmark(f, cell, x);
+    }
     match g {
-        4 => mass(f, cell, [4.15, 5.6], [285.0, 370.0], [-NAVE, -95.0]),
-        5 => mass(f, cell, [5.3, 7.1], [430.0, 540.0], [-NAVE, -112.0]),
-        // Leans over the street, and carries on upwards as a monolith of the middle nave.
-        6 => {
+        // Hangs over the street on the left as you come in. From further in, it hides the window.
+        3 => mass(f, cell, [3.5, 4.3], [215.0, 400.0], [115.0, NAVE]),
+        7 => {
+            // Leans over the street, and carries on upwards as a monolith of the middle nave.
             let (foot, top) = (CELL, city::LOWER_VAULT as f32 * CELL);
-            let at = [-0.5 * CELL, (foot + top) / 2.0 - H, NAVE - 75.0];
-            f.put_rot(WEDGE, Stone, at, [CELL - SLOT / 2.0, (top - foot) / 2.0, 75.0], HALF_TURN);
+            let at = [0.7 * CELL, (foot + top) / 2.0 - H, NAVE - 75.0];
+            f.put_rot(WEDGE, Stone, at, [0.8 * CELL, (top - foot) / 2.0, 75.0], HALF_TURN);
         }
-        // The one curve in the city, held by nothing.
-        12 => f.put(SPHERE, Stone, [-0.3 * CELL, 660.0 - H, 0.0], [245.0; 3]),
-        // A ziggurat standing on its head.
-        17 => {
-            for i in 0..4 {
-                let (i, reach) = (i as f32, 110.0 + 75.0 * i as f32);
-                mass(f, cell, [17.0, 20.0], [420.0 + 170.0 * i, 590.0 + 170.0 * i], [NAVE - reach, NAVE]);
-            }
-        }
+        // The only curve in the city, held by nothing.
+        10 => f.put(SPHERE, Round, [0.2 * CELL, 520.0 - H, 0.0], [245.0; 3]),
+        14 => ziggurat(f, cell, 14.7),
         _ => {}
+    }
+}
+
+/// Hangs over the nave and widens upwards to its full breadth, `x` cells inward.
+fn ziggurat(f: &mut Frame, cell: IVec3, x: f32) {
+    for i in 0..6 {
+        let i = i as f32;
+        let (reach, depth) = (90.0 + 74.5 * i, 0.2 * (i + 1.0));
+        mass(f, cell, [x - depth, x + depth], [980.0 + 150.0 * i, 1130.0 + 150.0 * i], [-reach, reach]);
+    }
+}
+
+/// One great thing in every later movement, so that no stretch of the nave is only walls.
+fn landmark(f: &mut Frame, cell: IVec3, x: f32) {
+    match f.rng.below(3) {
+        0 => ziggurat(f, cell, x),
+        // A beam from wall to wall, as tall as a city block is long.
+        1 => mass(f, cell, [x - 0.6, x + 0.9], [610.0, 890.0], [-NAVE - 20.0, NAVE + 20.0]),
+        // A tower let down from above. Its foot stops short of the street.
+        _ => mass(f, cell, [x, x + 0.8], [290.0, 2400.0], [-75.0, 75.0]),
     }
 }
