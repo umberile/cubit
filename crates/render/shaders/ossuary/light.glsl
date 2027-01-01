@@ -12,15 +12,15 @@ vec3 glowFrom(vec3 dir, float height, float inward, float soft) {
     float inside = insideAt(inward);
     float up = mix(smoothstep(-0.1, 1.0, dir.y), dir.y * 0.5 + 0.5, soft);
     float west = sat(-dir.x * 0.5 + 0.5);
-    vec3 upper = mix(vec3(0.017, 0.0105, 0.0190), vec3(0.30, 0.190, 0.150), up * up);
+    vec3 upper = mix(vec3(0.017, 0.0105, 0.0190), vec3(0.30, 0.170, 0.148), up * up);
     // Warm from the centre of the city, cold from the side where the gate stands open.
     upper *= mix(vec3(0.30, 0.52, 0.95), vec3(1.55, 1.45, 1.34), west);
     // The vault is the brightest thing there is, so light thins out on the way down. Above the
     // vault it has not been through anything yet.
-    upper *= 0.6 + 0.9 * smoothstep(0.0, 900.0, height) + 0.7 * smoothstep(900.0, 1500.0, height);
+    upper *= 0.6 + 0.7 * smoothstep(0.0, 900.0, height) + 0.6 * smoothstep(900.0, 1500.0, height);
 
-    vec3 lower = vec3(0.0095, 0.0020, 0.0022);
-    lower += vec3(0.34, 0.135, 0.075) * pow(sat(dir.y * 0.6 + 0.4), mix(6.0, 2.5, soft)) * exp(min(height, 0.0) / 230.0);
+    vec3 lower = vec3(0.030, 0.0060, 0.0060);
+    lower += vec3(0.62, 0.20, 0.11) * pow(sat(dir.y * 0.6 + 0.4), mix(6.0, 2.5, soft)) * exp(min(height, 0.0) / 230.0);
     vec3 within = mix(lower, upper, smoothstep(-160.0, 10.0, height));
 
     vec3 outside = mix(vec3(0.004, 0.006, 0.012), vec3(0.095, 0.110, 0.155), smoothstep(-0.6, 1.0, dir.y));

@@ -2,6 +2,8 @@
 //! the street is its spine, and ribs rise from under the street, pass through the walkways, climb
 //! the walls and meet in a second spine overhead. Skin stretched between them lets light through.
 //!
+//! Between the ribs the walls carry windows of skin, lit from behind, and the gate is the mouth.
+//!
 //! Most pieces here are very large single shapes, grown in `crates/render/src/styles/ossuary.rs`.
 //! Their sizes appear in both files, because a shape only looks right near the proportions it was
 //! grown at.
@@ -18,14 +20,16 @@ const RING: Shape = Shape(4);
 const SKIN: Shape = Shape(5);
 const PARTED_SKIN: Shape = Shape(6);
 const VERTEBRA: Shape = Shape(7);
-const LACE: Shape = Shape(8);
+const SOCKET: Shape = Shape(8);
 const FLOW: Shape = Shape(9);
 const TONGUE: Shape = Shape(10);
-const LIPS: Shape = Shape(11);
+const MOUTH: Shape = Shape(11);
 const LONG_BONE: Shape = Shape(12);
 const TENDON: Shape = Shape(13);
 const PEARL: Shape = Shape(14);
-const SHELL: Shape = Shape(15);
+const PLEATS: Shape = Shape(15);
+/// This style replaces the straight column with a swelling strand.
+const CORD: Shape = Shape::COLUMN;
 
 /// Must match the constants in `crates/render/shaders/ossuary/surface.frag`.
 #[derive(Clone, Copy)]
@@ -45,6 +49,10 @@ enum Material {
     /// The outside of the city.
     Husk = 6,
     Pearl = 7,
+    /// A rim of bone with a skin stretched across it. Light from behind comes through most of them.
+    Window = 8,
+    /// The same in jasper.
+    Ember = 9,
 }
 
 impl From<Material> for u8 {
@@ -56,11 +64,19 @@ impl From<Material> for u8 {
 /// The box a ring fills, relative to the point of the street it grows from.
 const RING_CENTRE: Vec3 = Vec3::new(-34.0, 455.0, 0.0);
 const RING_HALF: Vec3 = Vec3::new(62.0, 560.0, 292.0);
+/// The box of a wall. The plane of the wall runs just behind its grooves.
+const WALL_AT: [f32; 3] = [0.0, 0.0, 10.0];
+const WALL_HALF: [f32; 3] = [LAP, LAP, 24.0];
 /// Length of one vertebra of the street.
 const VERTEBRA_STEP: f32 = CELL / 4.0;
 
 pub fn build_cell(cell: IVec3, tier: u8, base: Vec3, out: &mut Vec<Piece>) {
-    for_walls(cell, tier, base, out, |f, _| {
+    for_walls(cell, tier, base, out, |f, side| {
+        // The mouth of the city bends down over the wall under the gate, on both sides of it.
+        let under_gate = [(-1, 3), (1, 2)].contains(&(city::inward(cell), side)) && cell.y == -1 && cell.z.abs() <= 1;
+        if under_gate {
+            return sill(f, cell, tier);
+        }
         if city::is_outside(cell) {
             outer_wall(f, cell, tier);
         } else if cell.y >= 0 {
@@ -72,9 +88,10 @@ pub fn build_cell(cell: IVec3, tier: u8, base: Vec3, out: &mut Vec<Piece>) {
     for_floors(cell, tier, base, out, |f, ceiling| {
         // The nave has no roof: what light there is comes in from above.
         let open_sky = ceiling && cell.y == city::ROOF - 1;
-        if tier == 0 && !open_sky {
-            let m = if cell.y >= 0 { Bone } else { Jasper };
-            f.put(FLOW, m, [0.0, 0.0, -14.0], [LAP, LAP, 24.0]);
+        // The floor of the gate is part of its mouth.
+        let in_gate = city::inward(cell) == 0;
+        if tier == 0 && !open_sky && !in_gate {
+            f.put(FLOW, if cell.y >= 0 { Bone } else { Jasper }, WALL_AT, WALL_HALF);
         }
     });
     if !city::is_outside(cell) {
@@ -85,29 +102,78 @@ pub fn build_cell(cell: IVec3, tier: u8, base: Vec3, out: &mut Vec<Piece>) {
 // ---------------------------------------------------------------------------------------------
 // Walls
 
-/// The two large holes of a worn wall, as in `lace` in the renderer: middle and half-size.
-const SOCKETS: [[f32; 4]; 2] = [[-46.0, 8.0, 31.0, 58.0], [47.0, -14.0, 28.0, 50.0]];
-
 fn upper_wall(f: &mut Frame, cell: IVec3, tier: u8) {
-    // Worn through where people could see it, and plain in the side streets and near the roof.
-    let worn = cell.y < 9 && cell.z.abs() <= 4;
-    match (tier, worn) {
-        (0, true) => f.put(LACE, Bone, [0.0, 0.0, -16.0], [LAP + 1.5, LAP + 1.5, 30.0]),
-        (0, false) => f.put(FLOW, Bone, [0.0, 0.0, -14.0], [LAP, LAP, 24.0]),
-        (1, true) => SOCKETS.into_iter().for_each(|s| socket(f, s)),
-        (2, _) if cell.y == 0 => foot(f),
+    if tier == 0 {
+        f.put(FLOW, Bone, WALL_AT, WALL_HALF);
+    }
+    // Plain in the side streets and near the roof, where nobody looks closely, and behind the mouth.
+    if cell.y >= 12 || cell.z.abs() > 4 || city::inward(cell) == 0 {
+        return;
+    }
+    match tier {
+        // One great window between every two ribs, or a pair: a gallery, as in any cathedral.
+        0 => match cell.y.rem_euclid(3) {
+            0 => socket(f, Window, [0.0, 10.0], [50.0, 74.0]),
+            1 => {
+                let up = f.rng.range(-6.0, 6.0);
+                socket(f, Window, [-33.0, up], [29.0, 47.0]);
+                socket(f, Window, [33.0, -up], [29.0, 47.0]);
+            }
+            _ => socket(f, Window, [0.0, -12.0], [45.0, 54.0]),
+        },
+        // Small ones crowd into what is left, mostly near the corners.
+        1 => {
+            for _ in 0..2 {
+                let corner = [f.rng.range(46.0, 64.0), f.rng.range(62.0, 88.0)];
+                let sign = [if f.rng.chance(0.5) { 1.0 } else { -1.0 }, if f.rng.chance(0.5) { 1.0 } else { -1.0 }];
+                let mut r = f.rng.range(9.0, 15.0);
+                let mut at = [corner[0] * sign[0], corner[1] * sign[1]];
+                for _ in 0..3 {
+                    let low = cell.y == 0 && at[1] < -60.0;
+                    if !low {
+                        socket(f, Window, at, [r, r * 1.2]);
+                    }
+                    r *= f.rng.range(0.5, 0.8);
+                    at = beside(f, at, r * 2.8);
+                }
+            }
+        }
+        2 if cell.y == 0 => foot(f),
         _ => {}
     }
 }
 
-/// Pearls settle in the holes of a wall. Some of them shine.
-fn socket(f: &mut Frame, [x, y, rx, ry]: [f32; 4]) {
-    let lit = f.rng.chance(0.4);
-    for i in 0..7 {
-        let r = f.rng.range(2.5, 7.0);
-        let at = [x + f.rng.range(-0.45, 0.45) * rx, y - ry * 0.78 + f.rng.range(0.0, 7.0), f.rng.range(-8.0, 8.0)];
-        f.put(PEARL, if lit && i < 2 { Lantern } else { Pearl }, at, [r, r * 0.94, r]);
+/// A place this far away in some direction, for the next of a cluster.
+fn beside(f: &mut Frame, [x, y]: [f32; 2], far: f32) -> [f32; 2] {
+    let (across, up) = (f.rng.range(-1.0, 1.0), f.rng.range(-1.0, 0.6));
+    let length = (across * across + up * up).sqrt().max(0.05);
+    // Not so far to the side that a rib would hide half of it.
+    [(x + across / length * far).clamp(-68.0, 68.0), y + up / length * far]
+}
+
+/// The wall just under the gate starts lower, or it would grow through the lip of the mouth.
+fn sill(f: &mut Frame, cell: IVec3, tier: u8) {
+    if tier == 0 {
+        let (m, out) = if city::is_outside(cell) { (Husk, -10.0) } else { (Jasper, 10.0) };
+        f.put(FLOW, m, [0.0, -40.0, out], WALL_HALF);
     }
+}
+
+/// A cup standing out of a wall. `half` is the size of its rim; the flare around it is wider.
+fn socket(f: &mut Frame, m: Material, [x, y]: [f32; 2], [rx, ry]: [f32; 2]) {
+    socket_on(f, m, [x, y, 0.0], [rx, ry]);
+}
+
+/// The same on a surface that stands out from the wall.
+fn socket_on(f: &mut Frame, m: Material, [x, y, lift]: [f32; 3], [rx, ry]: [f32; 2]) {
+    let size = f.rng.range(0.9, 1.1);
+    let tilt = f.rng.range(-0.06, 0.06);
+    let deep = (rx * 0.6).min(19.0);
+    // Its foot is buried, and its skin stands clear of the bundles of the wall behind it.
+    let out = lift + (deep - 2.0).max(13.0 + deep * 0.3);
+    let half = [rx * size * 1.5, ry * size * 1.5, deep];
+    let lean = Quat::from_xyzw(0.0, 0.0, tilt, (1.0 - tilt * tilt).sqrt());
+    f.put_rot(SOCKET, m, [x, y, out], half, lean);
 }
 
 /// Where a wall meets the walkway, in lumps that grew one over another: the size of a person.
@@ -122,14 +188,23 @@ fn foot(f: &mut Frame) {
 
 fn lower_wall(f: &mut Frame, tier: u8) {
     match tier {
-        0 => f.put(FLOW, Jasper, [0.0, 0.0, -14.0], [LAP, LAP, 24.0]),
+        0 => {
+            f.put(FLOW, Jasper, WALL_AT, WALL_HALF);
+            // Blind sockets. Behind a few of them something is still warm.
+            if f.rng.chance(0.45) {
+                let r = f.rng.range(24.0, 46.0);
+                let at = [f.rng.range(-35.0, 35.0), f.rng.range(-35.0, 35.0)];
+                let high = r * f.rng.range(0.9, 1.4);
+                socket(f, Ember, at, [r, high]);
+            }
+        }
         1 => {
-            // Eggs, or embers. A few are still warm.
-            if f.rng.chance(0.4) {
+            // Eggs, or embers.
+            if f.rng.chance(0.3) {
                 let (u, v) = (f.rng.range(-70.0, 70.0), f.rng.range(-70.0, 70.0));
                 for i in 0..5 {
                     let r = f.rng.range(1.5, 5.0);
-                    let at = [u + f.rng.range(-9.0, 9.0), v + f.rng.range(-9.0, 9.0), f.rng.range(-4.0, 4.0)];
+                    let at = [u + f.rng.range(-9.0, 9.0), v + f.rng.range(-9.0, 9.0), f.rng.range(14.0, 20.0)];
                     f.put(PEARL, if i < 3 { Lantern } else { Jasper }, at, [r, r * 1.3, r]);
                 }
             }
@@ -151,20 +226,34 @@ fn outer_wall(f: &mut Frame, cell: IVec3, tier: u8) {
     if tier != 0 {
         return;
     }
-    let (column, row) = ((cell.z + 2).div_euclid(BLOCK[0]), cell.y.div_euclid(BLOCK[1]));
-    // Around the gate, and under the curved hem of the block above it, the wall is plain.
-    if column == 0 && (0..=BLOCK[1]).contains(&cell.y) {
-        f.put(FLOW, Husk, [0.0, 0.0, 4.0], [LAP, LAP, 24.0]);
-    }
-    if (column == 0 && row == 0) || (cell.z + 2).rem_euclid(BLOCK[0]) != 2 || cell.y.rem_euclid(BLOCK[1]) != 0 {
+    let gate_block = (-2..=2).contains(&cell.z) && (-BLOCK[1]..BLOCK[1]).contains(&cell.y);
+    if gate_block {
+        // Pleats here would close the gate.
+        f.put(FLOW, Husk, [0.0, 0.0, -10.0], WALL_HALF);
         return;
     }
-    let (wide, high) = (BLOCK[0] as f32 * H, BLOCK[1] as f32 * H);
-    f.put(SHELL, Husk, [0.0, high - H + 85.0, -10.0], [wide + 2.0, high + 87.0, 90.0]);
-    // Bones half a mile long stand where the blocks meet, and leave a wide bay for the gate.
-    if column != 0 {
-        let outer = if cell.z > 0 { -wide } else { wide };
-        f.put(LONG_BONE, Husk, [outer, high - H, 30.0], [120.0, high * 1.12, 110.0]);
+    if (cell.z + 2).rem_euclid(BLOCK[0]) == 2 && cell.y.rem_euclid(BLOCK[1]) == 0 {
+        let (wide, high) = (BLOCK[0] as f32 * H, BLOCK[1] as f32 * H);
+        f.put(PLEATS, Husk, [0.0, high - H, 20.0], [wide + 1.5 + 26.0, high + 0.2, 45.0]);
+    }
+    barnacles(f, cell);
+}
+
+/// Colonies of old sockets, as on the skin of a whale. They crowd around the folds of the mouth,
+/// and thin out away from it.
+fn barnacles(f: &mut Frame, cell: IVec3) {
+    let (across, up) = (cell.z as f32, cell.y as f32 - 0.8);
+    let away = (across * across + up * up).sqrt();
+    if !(6.8..40.0).contains(&away) || !f.rng.chance(1.6 / (away - 5.2)) {
+        return;
+    }
+    let mut r = f.rng.range(24.0, 52.0);
+    let mut at = [f.rng.range(-50.0, 50.0), f.rng.range(-40.0, 60.0)];
+    for _ in 0..5 {
+        let high = r * f.rng.range(0.9, 1.2);
+        socket_on(f, Husk, [at[0], at[1], 30.0], [r, high]);
+        r *= f.rng.range(0.5, 0.85);
+        at = beside(f, at, r * 2.6);
     }
 }
 
@@ -189,6 +278,9 @@ fn nave(f: &mut Frame, cell: IVec3, tier: u8) {
     if cell.z == 0 && cell.y == city::UPPER_VAULT && tier == 0 && cell.x.rem_euclid(8) == 2 {
         high_ring(f, CELL * 3.5, CELL * 24.0);
     }
+    if tier == 0 && [(2, city::LOWER_VAULT), (3, city::UPPER_VAULT)].contains(&(cell.z.abs(), cell.y)) {
+        ledge(f, cell);
+    }
     if cell.z.abs() == 1 && cell.y == 0 {
         walkway(f, cell.z as f32, tier);
     }
@@ -210,9 +302,11 @@ fn vault(f: &mut Frame, cell: IVec3, tier: u8) {
     }
     // Rings stand on the boundaries of cells, and the skin hangs between one and the next.
     let root = Vec3::new(H, -H, 0.0) + RING_CENTRE;
-    f.put(RING, Bone, root.into(), RING_HALF.into());
-    // No skin over crossings, or where light can reach the gate through the gap.
-    let bare = city::is_crossing(cell) || (4..6).contains(&city::inward(cell));
+    if city::inward(cell) > 1 {
+        f.put(RING, Bone, root.into(), RING_HALF.into());
+    }
+    // No skin over crossings, or near the gate: there the ribs stand alone, and light gets in.
+    let bare = city::is_crossing(cell) || city::inward(cell) < 4;
     if !bare {
         let skin = if f.rng.chance(0.4) { SKIN } else { PARTED_SKIN };
         f.put(skin, Membrane, (root - Vec3::X * H).into(), (RING_HALF + Vec3::X * H).into());
@@ -220,6 +314,13 @@ fn vault(f: &mut Frame, cell: IVec3, tier: u8) {
     for i in 0..3 {
         let x = H - 60.0 - i as f32 * CELL / 3.0;
         f.put(VERTEBRA, Bone, [x, 975.0 - H, 0.0], [34.0, 78.0, 88.0]);
+    }
+}
+
+/// The rounded edge of a ledge, where the nave widens.
+fn ledge(f: &mut Frame, cell: IVec3) {
+    if !city::is_open(cell - IVec3::Y) {
+        f.put_rot(CORD, Bone, [0.0, -H + 6.0, -cell.z.signum() as f32 * (H - 6.0)], [26.0, LAP, 26.0], LYING);
     }
 }
 
@@ -276,7 +377,7 @@ fn walkway(f: &mut Frame, side: f32, tier: u8) {
 
 /// Long bones standing in the depth, one under every ring.
 fn leg(f: &mut Frame, cell: IVec3, tier: u8) {
-    if tier != 0 {
+    if tier != 0 || city::inward(cell) == 1 {
         return;
     }
     let z = cell.z as f32 * (COLUMN_Z - CELL);
@@ -314,19 +415,16 @@ fn crossing(f: &mut Frame, cell: IVec3, tier: u8) {
     }
 }
 
-/// The one opening in the outer wall: lips of pearl around an absence.
+/// The one opening in the outer wall: a mouth of pearl around an absence.
 fn gate(f: &mut Frame, tier: u8) {
     if tier != 0 {
         return;
     }
-    f.put(LIPS, Pearl, [0.0, 270.0 - H, 0.0], [112.0, 330.0, 330.0]);
-    f.put(TONGUE, Nacre, [0.0, -H - 6.0, 0.0], [LAP, 6.0, 300.0]);
-    // Outside, the wall folds around it again and again, above the threshold and below it.
-    let over = Quat::from_xyzw(1.0, 0.0, 0.0, 0.0);
-    for (i, grow) in [1.35, 1.75, 2.2].into_iter().enumerate() {
-        let half = [84.0 - i as f32 * 8.0, 330.0 * grow, 330.0 * grow];
-        f.put(LIPS, Husk, [H, 270.0 * grow - H, 0.0], half);
-        f.put_rot(LIPS, Husk, [H, -270.0 * grow - H, 0.0], half, over);
+    f.put(MOUTH, Pearl, [H - 40.0, 246.0 - H, 0.0], [190.0, 840.0, 840.0]);
+    f.put(TONGUE, Nacre, [0.0, -H - 6.0, 0.0], [LAP, 6.0, 205.0]);
+    // Outside it is ringed by older ones that have turned to hide.
+    for (grow, out) in [(1.34, 42.0), (1.72, 6.0)] {
+        f.put(MOUTH, Husk, [H + out, 246.0 - H, 0.0], [80.0, 840.0 * grow, 840.0 * grow]);
     }
 }
 

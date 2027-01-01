@@ -28,37 +28,46 @@ float occlusionAt(ivec2 at, float depth) {
     return sum / weight;
 }
 
-// Wet air between two distances along a ray. Sunlight hangs in it wherever the vault lets some in.
+// Past this distance shafts of light are too close together to tell apart, and only make noise.
+const float SHAFTS = 1300.0;
+
+// Wet air along a ray. Sunlight hangs in it wherever the vault lets some in. `near` steps look for
+// shafts of light, and a few longer ones cover the distance.
 // rgb: light added on the way, a: what is left of the light from behind.
-vec4 airAlong(vec3 origin, vec3 dir, float dist, int steps, float jitter) {
+vec4 airAlong(vec3 origin, vec3 dir, float dist, int near, float jitter) {
+    const int FAR = 4;
     vec3 light = vec3(0.0);
     float through = 1.0;
     // There is no air outside, so do not spend steps there.
     float start = F.inward - origin.x;
-    float from = 0.0, to = min(dist, 3800.0);
+    float from = 0.0, to = min(dist, 9000.0);
     if (dir.x > 1e-5) to = min(to, start / dir.x);
     if (start < 0.0) from = dir.x < -1e-5 ? start / dir.x : to;
-    // Seen from outside, a ray that finds no wall has only run past the loaded part of the city.
-    if (to <= from || (start < 0.0 && dist > 1e8)) return vec4(light, through);
+    // Seen from outside, a ray that finds no wall has either gone in at the gate, or only run past
+    // the loaded part of the city.
+    vec3 entry = origin + dir * from + vec3(0.0, F.height - 250.0, F.across);
+    bool past = start < 0.0 && dist > 1e8 && max(abs(entry.y), abs(entry.z)) > 260.0;
+    if (to <= from || past) return vec4(light, through);
 
-    float forward = 0.045 + 0.40 * pow(sat(dot(dir, F.sun) * 0.5 + 0.5), 7.0);
+    float forward = 0.016 + 0.47 * pow(sat(dot(dir, F.sun) * 0.5 + 0.5), 7.0);
     // Towards the centre the air is warm. Towards the gate it is thin and cold.
     vec3 ambient = normalize(vec3(dir.x * 1.2 - 0.25, 0.35, 0.0));
+    float turn = min(to, from + SHAFTS);
     float last = from;
-    for (int i = 0; i < steps; i++) {
-        float s = (float(i) + 1.0) / float(steps);
-        float next = from + (to - from) * s * mix(0.35, 1.0, s);
-        float t = mix(last, next, jitter);
-        vec3 pos = origin + dir * t;
+    for (int i = 0; i < near + FAR; i++) {
+        float s = float(i + 1 - near) / float(FAR);
+        float next = i < near ? mix(from, turn, float(i + 1) / float(near)) : mix(turn, to, s * s);
+        if (next <= last) continue;
+        vec3 pos = origin + dir * mix(last, next, jitter);
         float height = F.height + pos.y;
         float inward = F.inward - pos.x;
-        float density = mix(1.0 / 800.0, 1.0 / 1300.0, smoothstep(-200.0, 500.0, height)) * (1.0 - 0.5 * smoothstep(900.0, 1400.0, height)) * insideAt(inward);
+        float density = mix(1.0 / 800.0, 1.0 / 1500.0, smoothstep(-200.0, 500.0, height)) * (1.0 - 0.5 * smoothstep(900.0, 1400.0, height)) * insideAt(inward);
         vec3 here = glowFrom(ambient, height, inward, 1.0) * 0.38;
-        // Far shafts are too close together to tell apart, and would only make noise.
-        float mean = 0.25 + 0.5 * smoothstep(700.0, 1200.0, height);
+        float mean = 0.25 + 0.25 * smoothstep(700.0, 1200.0, height);
+        float sun = i < near ? mix(sunlitAir(pos), mean, smoothstep(0.3, 0.9, (last - from) / SHAFTS)) : mean;
         // Under the street the air is full of red dust.
-        vec3 tint = mix(vec3(0.55, 0.26, 0.20), vec3(1.15, 0.82, 0.80), smoothstep(-260.0, 20.0, height));
-        here += SUNLIGHT * tint * forward * mix(sunlitAir(pos), mean, smoothstep(700.0, 1900.0, length(pos)));
+        vec3 tint = mix(vec3(0.62, 0.20, 0.14), vec3(1.15, 0.76, 0.78), smoothstep(-260.0, 20.0, height));
+        here += SUNLIGHT * tint * forward * sun;
         float keep = exp(-density * (next - last));
         light += through * (1.0 - keep) * here;
         through *= keep;
@@ -115,9 +124,9 @@ vec3 tonemap(vec3 x) {
     float peak = max(x.r, max(x.g, x.b));
     float mapped = 1.0 - exp(-peak * 1.15);
     vec3 c = x * (mapped / max(peak, 1e-5));
-    c = mix(c, vec3(mapped), smoothstep(0.7, 1.0, mapped) * 0.45);
+    c = mix(c, vec3(mapped), smoothstep(0.75, 1.0, mapped) * 0.35);
     // A little more weight in the shadows.
-    return c * mix(0.72, 1.0, smoothstep(0.0, 0.30, mapped));
+    return c * mix(0.60, 1.0, smoothstep(0.0, 0.42, mapped));
 }
 
 void main() {
@@ -129,6 +138,8 @@ void main() {
     float dist = depth > 0.0 ? F.near / depth * length(ray) : 1e9;
 
     vec3 color = surface.rgb;
+    // Nothing is left outside but a little cold light, and it is only seen through the gate.
+    if (depth <= 0.0 && F.inward > 0.0) color = mix(vec3(0.001, 0.002, 0.006), vec3(0.010, 0.018, 0.042), exp(-abs(ray.y) * 6.0));
     if (depth > 0.0) color *= mix(occlusionAt(at, depth), 1.0, surface.a);
 
     vec3 dir = normalize(ray);
@@ -136,17 +147,17 @@ void main() {
     bool polished = depth > 0.0 && normal.a > 0.6;
     ivec2 odd = at & 1;
     float turn = fract(52.9829189 * fract(dot(vec2(at >> 1), vec2(0.06711056, 0.00583715))));
-    float jitter = (float(odd.x ^ odd.y) * 2.0 + float(odd.y) + mix(0.3, 0.7, turn)) * 0.25;
+    float jitter = (float(odd.x ^ odd.y) * 2.0 + float(odd.y) + mix(0.38, 0.62, turn)) * 0.25;
 
     // Polished floors spend most of their steps on the air in the reflection.
-    vec4 air = airAlong(vec3(0.0), dir, dist, polished ? 8 : 22, jitter);
+    vec4 air = airAlong(vec3(0.0), dir, dist, polished ? 6 : 18, jitter);
     vec4 reflection = vec4(0.0);
     if (polished) {
         vec3 N = normalize(normal.xyz * 2.0 - 1.0);
         vec3 bounce = reflect(dir, N);
         bounce = normalize(vec3(bounce.x, max(bounce.y, 0.01), bounce.z));
         vec4 found = mirrored(dir * dist, bounce);
-        vec4 between = airAlong(dir * dist, bounce, found.w, 14, jitter);
+        vec4 between = airAlong(dir * dist, bounce, found.w, 10, jitter);
         reflection.rgb = found.rgb * between.a + between.rgb;
         reflection.a = mix(0.10, 0.85, pow(1.0 - sat(-dot(dir, N)), 4.0));
     }

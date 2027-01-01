@@ -25,30 +25,33 @@ pub fn look() -> Look {
 /// Slots, sizes and materials must match `crates/world/src/styles/ossuary.rs`.
 fn shapes(m: &mut Meshes, set: &mut ShapeSet) {
     let slot = |i: u8| Shape(Shape::OWN + i);
+    // The shared column is straight. This style has no use for anything straight.
+    set.define(m, Shape::COLUMN, |m| cord(m, [12, 10]));
+    set.define_far(m, Shape::COLUMN, |m| cord(m, [6, 5]));
     set.define(m, slot(0), |m| ring(m, [110, 16]));
     set.define_far(m, slot(0), |m| ring(m, [64, 9]));
     for (i, parting) in [(1, 0.35), (2, 0.8)] {
-        set.define(m, slot(i), |m| skin(m, parting, [34, 14]));
-        set.define_far(m, slot(i), |m| skin(m, parting, [22, 10]));
+        set.define(m, slot(i), |m| skin(m, parting, [44, 16]));
+        set.define_far(m, slot(i), |m| skin(m, parting, [24, 10]));
     }
-    set.define(m, slot(3), |m| vertebra(m, 24));
-    set.define_far(m, slot(3), |m| vertebra(m, 14));
-    set.define(m, slot(4), |m| lace(m, [19, 19, 7]));
-    set.define_far(m, slot(4), |m| lace(m, [9, 9, 4]));
-    set.define(m, slot(5), |m| flow(m, 19));
-    set.define_far(m, slot(5), |m| flow(m, 6));
+    set.define(m, slot(3), |m| vertebra(m, 22));
+    set.define_far(m, slot(3), |m| vertebra(m, 12));
+    set.define(m, slot(4), |m| socket(m, [12, 36]));
+    set.define_far(m, slot(4), |m| socket(m, [7, 14]));
+    set.define(m, slot(5), |m| flow(m, [24, 10]));
+    set.define_far(m, slot(5), |m| flow(m, [8, 3]));
     set.define(m, slot(6), |m| tongue(m, 9, 32));
     set.define_far(m, slot(6), |m| tongue(m, 2, 20));
-    set.define(m, slot(7), |m| lips(m, [90, 64]));
-    set.define_far(m, slot(7), |m| lips(m, [48, 32]));
+    set.define(m, slot(7), |m| mouth(m, [48, 264]));
+    set.define_far(m, slot(7), |m| mouth(m, [26, 132]));
     set.define(m, slot(8), |m| long_bone(m, [20, 14]));
     set.define_far(m, slot(8), |m| long_bone(m, [10, 7]));
     set.define(m, slot(9), |m| tendon(m, [18, 7]));
     set.define_far(m, slot(9), |m| tendon(m, [8, 4]));
     set.define(m, slot(10), |m| pearl(m, [11, 16]));
     set.define_far(m, slot(10), |m| pearl(m, [5, 7]));
-    set.define(m, slot(11), |m| shell(m, 54, 8));
-    set.define_far(m, slot(11), |m| shell(m, 36, 6));
+    set.define(m, slot(11), |m| pleats(m, [10, 12]));
+    set.define_far(m, slot(11), |m| pleats(m, [6, 8]));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -182,20 +185,15 @@ fn grow(m: &mut Meshes, half: Vec3, n: [usize; 3], field: impl Fn(Vec3) -> f32) 
     }
 }
 
-/// A hole in a wall.
-struct Oval {
-    at: Vec2,
-    radius: Vec2,
-}
-
-impl Oval {
-    /// Distance to the rim, negative inside. The pattern repeats every `TILE` on both axes.
-    fn distance(&self, p: Vec2) -> f32 {
-        let d = p - self.at;
-        let q = d - (d / TILE).round() * TILE;
-        let near = (q / self.radius).length().max(1e-3);
-        near * (near - 1.0) / (q / (self.radius * self.radius)).length().max(1e-4)
-    }
+/// A smooth curve through evenly spaced points, for `x` from 0 to 1.
+fn through<const N: usize>(points: &[Vec2; N], x: f32) -> Vec2 {
+    let last = N - 1;
+    let x = x.clamp(0.0, 1.0) * last as f32;
+    let i = (x as usize).min(last - 1);
+    let t = x - i as f32;
+    let p = |k: usize| points[k.saturating_sub(1).min(last)];
+    let (a, b, c, d) = (p(i), p(i + 1), p(i + 2), p(i + 3));
+    0.5 * (2.0 * b + (c - a) * t + (2.0 * a - 5.0 * b + 4.0 * c - d) * t * t + (3.0 * b - a - 3.0 * c + d) * t * t * t)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -227,13 +225,7 @@ const RIB: [Vec2; 11] = [
 
 /// A point on the centre line of a rib, for `s` from 0 to 1. `side` is 1 or -1.
 fn rib(s: f32, side: f32) -> Vec3 {
-    let last = RIB.len() - 1;
-    let x = s.clamp(0.0, 1.0) * last as f32;
-    let i = (x as usize).min(last - 1);
-    let t = x - i as f32;
-    let p = |k: usize| RIB[k.saturating_sub(1).min(last)];
-    let (a, b, c, d) = (p(i), p(i + 1), p(i + 2), p(i + 3));
-    let q = 0.5 * (2.0 * b + (c - a) * t + (2.0 * a - 5.0 * b + 4.0 * c - d) * t * t + (3.0 * b - a - 3.0 * c + d) * t * t * t);
+    let q = through(&RIB, s);
     // Ribs sweep inward as they climb, like the ribs of anything that swims.
     let rise = (q.y.max(0.0) / 985.0).powf(1.6);
     Vec3::new(-64.0 * rise, q.y, q.x * side)
@@ -278,7 +270,9 @@ fn skin(m: &mut Meshes, parting: f32, n: [usize; 2]) {
             let width = RING_STEP / 2.0 * (arch * (1.0 - parting * almond)).max(0.08) + 0.6;
             let (sin, cos) = (v * TAU).sin_cos();
             let across = (0.5 - 0.5 * cos) * width;
-            let belly = 24.0 * (PI * across / RING_STEP).sin();
+            // It hangs in folds that run down to the hem.
+            let fold = (u * 34.0 + 2.0 * (u * 9.0).sin() + if far { 1.5 } else { 0.0 }).sin();
+            let belly = (26.0 + 5.0 * fold * (1.0 - u)) * (PI * across / RING_STEP).sin();
             // Thick where it leaves the bone, thin in the middle, with a rounded hem.
             let c = across / width;
             let thick = 1.2 + 9.0 * (1.0 - c).powi(5) + 2.6 * smooth(0.7, 0.97, c);
@@ -310,43 +304,69 @@ fn vertebra(m: &mut Meshes, n: usize) {
     });
 }
 
-/// A wall of bone worn through to the skin behind it. The holes are also listed in `surface.frag`,
-/// which shades their rims, and the two largest in the generator, which puts pearls in them.
-fn lace(m: &mut Meshes, n: [usize; 3]) {
-    let holes = [
-        (-46.0, 8.0, 31.0, 58.0),
-        (47.0, -14.0, 28.0, 50.0),
-        (2.0, 66.0, 15.0, 21.0),
-        (1.0, -62.0, 17.0, 25.0),
-        (-44.0, -73.0, 24.0, 14.0),
-        (45.0, 62.0, 22.0, 17.0),
-        (-34.0, 80.0, 14.0, 9.0),
-        (47.0, -80.0, 18.0, 9.0),
-    ]
-    .map(|(x, y, rx, ry)| Oval { at: Vec2::new(x, y), radius: Vec2::new(rx, ry) });
-    grow(m, Vec3::new(TILE_HALF, TILE_HALF, 30.0), n, |p| {
-        let rim = holes.iter().map(|h| h.distance(p.truncate())).fold(f32::MAX, f32::min);
-        let front = p.z - (14.0 + 11.0 * (-(rim - 4.0).powi(2) / 60.0).exp());
-        let bone = -blend(-front, rim, 12.0);
-        let back = p.z - (-20.0 + 10.0 * smooth(0.0, 26.0, -rim));
-        blend(bone, back, 8.0)
+/// A cup with a fat rounded rim and a skin stretched across it. It faces along Z, narrows towards
+/// the top, and flares where it meets the wall, so that the two look like one growth.
+fn socket(m: &mut Meshes, n: [usize; 2]) {
+    // From the foot of the flare, over the rim, to the middle of the skin: (radius, height).
+    const PROFILE: [Vec2; 12] = [
+        Vec2::new(1.00, -1.00),
+        Vec2::new(0.92, -0.88),
+        Vec2::new(0.85, -0.55),
+        Vec2::new(0.79, 0.05),
+        Vec2::new(0.73, 0.66),
+        Vec2::new(0.66, 0.94),
+        Vec2::new(0.59, 0.84),
+        Vec2::new(0.54, 0.40),
+        Vec2::new(0.50, 0.04),
+        Vec2::new(0.40, 0.06),
+        Vec2::new(0.20, 0.20),
+        Vec2::new(0.001, 0.25),
+    ];
+    let half = Vec3::new(60.0, 84.0, 24.0);
+    drape(m, half, n, |u, v| {
+        let angle = -v * TAU;
+        let (sin, cos) = angle.sin_cos();
+        let p = through(&PROFILE, u);
+        // The flare is puckered, the rim is thicker on one side, and the skin is nearly round.
+        let flare = smooth(0.50, 1.0, p.x);
+        let pucker = 1.0 + flare * (0.05 * (angle * 3.0 + 1.0).sin() + 0.035 * (angle * 9.0).sin()) - 0.085 * flare;
+        let lean = if p.y > 0.0 { 1.0 - 0.22 * (0.5 + 0.5 * (angle * 2.0 + 0.6).sin()) } else { 1.0 };
+        let (x, y) = (p.x * pucker * cos * (1.0 - SOCKET_TAPER * sin), p.x * pucker * sin);
+        Vec3::new(x * 0.82, y, p.y * lean) * half
     });
 }
 
-/// Something that ran down a wall, or across a floor, and set.
-fn flow(m: &mut Meshes, n: usize) {
-    let wave = |v: f32, times: f32, phase: f32| (v / TILE * TAU * times + phase).sin();
-    let strands = [(-70.0, 20.0, 17.0, 0.0), (-28.0, 14.0, 12.0, 2.1), (6.0, 24.0, 22.0, 4.0), (48.0, 16.0, 13.0, 5.2), (80.0, 12.0, 15.0, 1.2)];
-    drape(m, Vec3::new(TILE_HALF, TILE_HALF, 24.0), [n, n], |u, v| {
-        let (x, y) = ((u * 2.0 - 1.0) * TILE_HALF, (v * 2.0 - 1.0) * TILE_HALF);
-        let mut height = -12.0;
-        for (at, tall, wide, phase) in strands {
-            let d = x - at - 11.0 * wave(y, 1.0, phase);
-            let d = d - (d / TILE).round() * TILE;
-            let ridge = tall * (1.0 + 0.35 * wave(y, 2.0, phase * 3.0)) * (-(d / wide).powi(2)).exp() - 12.0;
-            height = -blend(-height, -ridge, 9.0);
-        }
-        Vec3::new(x, y, height + 2.0 * wave(y, 3.0, x * 0.05))
+/// How much narrower a socket is at the top. `surface.frag` uses it to find the skin.
+const SOCKET_TAPER: f32 = 0.20;
+
+/// A wall of bundled columns that swell and run into each other, like something that ran down and
+/// set. The grooves between them line up with the grid, so a few vertices are enough.
+fn flow(m: &mut Meshes, n: [usize; 2]) {
+    // Where each groove is, and how far the bundle after it stands out.
+    const GROOVES: [f32; 5] = [-1.0, -0.42, 0.06, 0.56, 1.0];
+    const TALL: [f32; 4] = [12.0, 8.0, 13.0, 9.5];
+    let wave = |v: f32, times: f32, phase: f32| (v * PI * times + phase).sin();
+    drape(m, Vec3::new(TILE_HALF, TILE_HALF, 24.0), n, |u, v| {
+        let y = v * 2.0 - 1.0;
+        let strand = (u * 4.0).min(3.999);
+        let i = strand as usize;
+        let t = strand - i as f32;
+        let x = GROOVES[i] + (GROOVES[i + 1] - GROOVES[i]) * t;
+        let drift = (1.0 - x * x) * (0.10 * wave(y, 1.0, 0.6) + 0.04 * wave(y, 2.0, 2.0));
+        let tall = TALL[i] * (1.0 + 0.18 * wave(y, 1.0, i as f32 * 2.1));
+        let round = (4.0 * t * (1.0 - t)).max(0.0).powf(0.7);
+        // Never behind the plane of the wall, or there would be gaps where two walls meet.
+        Vec3::new((x + drift) * TILE_HALF, y * TILE_HALF, -8.5 + tall * round)
+    });
+}
+
+/// A thick strand along Y that covers the edge where two surfaces meet.
+fn cord(m: &mut Meshes, n: [usize; 2]) {
+    drape(m, Vec3::new(20.0, TILE_HALF, 20.0), n, |u, v| {
+        let (sin, cos) = (-v * TAU).sin_cos();
+        let swell = 1.0 + 0.14 * (u * TAU).cos() + 0.06 * (u * TAU * 3.0).sin();
+        let (across, out) = (16.0 * swell * sin, 16.0 * swell * cos);
+        Vec3::new(across + 1.0 * (u * TAU).sin(), (u * 2.0 - 1.0) * TILE_HALF, out)
     });
 }
 
@@ -369,23 +389,46 @@ fn tongue(m: &mut Meshes, per_bone: usize, across: usize) {
     });
 }
 
-/// The rim of the gate: a horseshoe of folded lips. The opening it surrounds is round, and the
-/// hole in the wall is square, so it is fattest at the corners.
-fn lips(m: &mut Meshes, n: [usize; 2]) {
-    let turn = |u: f32| ((1.0 - 2.0 * u) / 0.68).clamp(-1.0, 1.0) * PI / 2.0;
-    let path = |u: f32| {
-        let (sin, cos) = turn(u).sin_cos();
-        let leg = ((1.0 - 2.0 * u).abs() - 0.68).max(0.0) / 0.32 * 250.0;
-        Vec2::new(sin.signum() * sin.abs().powf(0.8) * 252.0, 200.0 + 320.0 * cos.max(0.0).powf(0.8) - leg)
-    };
-    drape(m, Vec3::new(112.0, 330.0, 330.0), n, |u, v| {
-        let along = path((u + 0.004).min(1.0)) - path((u - 0.004).max(0.0));
-        let out = Vec2::new(along.y, -along.x).normalize();
-        let (sin, cos) = (-v * TAU).sin_cos();
-        let fold = 1.0 + 0.10 * (v * TAU * 6.0).cos() + 0.02 * (u * 60.0).sin();
-        let corner = (2.0 * turn(u)).sin().powi(2);
-        let p = path(u) + out * (24.0 + 30.0 * fold * cos + 34.0 * corner * (1.0 + cos));
-        Vec3::new(98.0 * fold * sin, p.y - 270.0, p.x)
+/// The mouth of the city: one sheet of pearl that starts on the inner face of the wall, narrows to
+/// the gate, and opens on the outside like the lip of a great conch.
+fn mouth(m: &mut Meshes, n: [usize; 2]) {
+    // How far from the opening, and how far out of the wall, on the way from inside to outside.
+    const PROFILE: [Vec2; 15] = [
+        Vec2::new(150.0, -160.0),
+        Vec2::new(140.0, -192.0),
+        Vec2::new(92.0, -218.0),
+        Vec2::new(40.0, -210.0),
+        Vec2::new(8.0, -165.0),
+        Vec2::new(0.0, -105.0),
+        Vec2::new(10.0, -40.0),
+        Vec2::new(38.0, 22.0),
+        Vec2::new(86.0, 72.0),
+        Vec2::new(150.0, 108.0),
+        Vec2::new(228.0, 128.0),
+        Vec2::new(312.0, 128.0),
+        Vec2::new(392.0, 104.0),
+        Vec2::new(452.0, 50.0),
+        Vec2::new(480.0, -40.0),
+    ];
+    const LOBES: f32 = 24.0;
+    drape(m, Vec3::new(190.0, 840.0, 840.0), n, |u, v| {
+        let angle = -v * TAU;
+        let (sin, cos) = angle.sin_cos();
+        // The opening is round at the top and level at the bottom.
+        let (up, power) = if sin > 0.0 { (255.0, 2.5) } else { (252.0, 7.0) };
+        let (a, b) = (cos.abs() / 232.0, sin.abs() / up);
+        let r = (a.powf(power) + b.powf(power)).powf(-1.0 / power);
+        let away = Vec2::new(
+            (a * r).powf(power - 1.0) / 232.0 * cos.signum(),
+            (b * r).powf(power - 1.0) / up * sin.signum(),
+        );
+        let p = through(&PROFILE, u);
+        let open = smooth(0.42, 1.0, u);
+        // Folds that deepen towards the outer lip, of uneven length.
+        let fold = (angle * LOBES + 0.9 * (angle * 5.0).sin()).cos();
+        let reach = p.x * (1.0 + open * (0.05 * fold + 0.10 * (angle * 3.0 + 0.7).sin() + 0.06 * (angle * 7.0).sin()));
+        let flat = Vec2::new(cos, sin) * r + away.normalize().lerp(Vec2::new(cos, sin), 0.5 * open) * reach;
+        Vec3::new(p.y + 40.0 + 17.0 * open * fold * (1.0 - smooth(0.9, 1.0, u)), flat.y, flat.x)
     });
 }
 
@@ -422,20 +465,22 @@ fn pearl(m: &mut Meshes, n: [usize; 2]) {
     });
 }
 
-/// The outside of the city, grown in fluted layers like a scallop. One piece covers many cells. Its
-/// upper and lower edges hang in the same curve as the layers, so blocks still fit together.
-fn shell(m: &mut Meshes, across: usize, per_layer: usize) {
-    const LAYERS: usize = 4;
-    const HANG: f32 = 170.0;
-    let half = Vec3::new(465.0, 372.0 + HANG / 2.0, 90.0);
-    drape(m, half, [across, per_layer * LAYERS], |u, v| {
-        // Layers meet at a sharp step, so most of the vertices go next to it.
-        let (layer, t) = ((v * LAYERS as f32).floor(), (v * LAYERS as f32).fract().powf(1.6));
-        let x = (u * 2.0 - 1.0) * half.x;
-        let y = ((layer + t) / LAYERS as f32 * 2.0 - 1.0) * 372.0 + HANG * ((x / half.x).powi(2) - 0.5);
-        // Each layer overhangs the one below.
-        let lip = (1.0 - t).powf(1.2) * smooth(0.0, 0.10, t);
-        let flute = (x / half.x * PI * 9.0).cos();
-        Vec3::new(x, y, -60.0 + 105.0 * lip + 12.0 * flute * (0.35 + lip))
+/// The outside of the city: long grooved folds, like the throat of a whale. One piece covers many
+/// cells. The grid follows the grooves, and all edges match the next piece.
+fn pleats(m: &mut Meshes, [per_fold, up]: [usize; 2]) {
+    // Where each groove is, over the width of a block. Folds of uneven width look less like cloth.
+    const GROOVES: [f32; 7] = [-1.0, -0.74, -0.36, -0.10, 0.34, 0.62, 1.0];
+    const FOLDS: usize = GROOVES.len() - 1;
+    let half = Vec3::new(464.0 + 26.0, 370.2, 45.0);
+    drape(m, half, [per_fold * FOLDS, up], |u, v| {
+        let y = v * 2.0 - 1.0;
+        let fold = u * FOLDS as f32;
+        let i = (fold as usize).min(FOLDS - 1);
+        let t = fold - i as f32;
+        let width = GROOVES[i + 1] - GROOVES[i];
+        let drift = 20.0 * (y * PI + 0.5).sin();
+        let round = (4.0 * t * (1.0 - t)).max(0.0).powf(0.6);
+        let swell = 1.0 + 0.10 * (y * PI + i as f32 * 1.7).sin();
+        Vec3::new((GROOVES[i] + width * t) * 462.7 + drift, y * 370.2, -38.0 + 150.0 * width * round * swell)
     });
 }
