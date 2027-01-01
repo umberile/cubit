@@ -2,14 +2,16 @@
 
 use crate::{camera::Camera, lamp, menu::Menu, settings::Settings, streamer::Streamer, window::EXPOSURE, window::FOV_Y};
 use cubit_render::{Hands, Page, Renderer, Stats, View};
-use cubit_world::Style;
-use std::{fs::File, io::BufWriter, time::Duration};
+use cubit_world::{Edits, Style};
+use std::{fs::File, io::BufWriter, sync::Arc, time::Duration};
 
 pub struct Shot<'a> {
     pub path: &'a str,
     pub size: (u32, u32),
     pub camera: Camera,
     pub style: Style,
+    /// What players have changed.
+    pub edits: Arc<Edits>,
     pub lamp: bool,
     /// As if the camera were turning that many radians per second.
     pub turning: f32,
@@ -22,13 +24,13 @@ pub struct Shot<'a> {
 }
 
 pub fn take(shot: Shot) -> Result<(), String> {
-    let Shot { path, size: (width, height), camera, style, lamp, turning, hands, menu, hiding, settings } = shot;
+    let Shot { path, size: (width, height), camera, style, edits, lamp, turning, hands, menu, hiding, settings } = shot;
     let mut renderer = Renderer::offscreen(width, height)?;
     renderer.set_resolution(settings.resolution());
     if hiding {
         renderer.set_hiding(true)?;
     }
-    let mut streamer = Streamer::new(style);
+    let mut streamer = Streamer::new(style, edits);
     // Look away while loading, so that waiting for uploads costs almost nothing to draw.
     let away = View {
         style,

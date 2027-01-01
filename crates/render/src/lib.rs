@@ -15,6 +15,8 @@ mod sculpt;
 mod shadows;
 mod styles;
 mod targets;
+#[cfg(test)]
+mod tests;
 
 pub use cull::Sifted;
 pub use hands::{HandPose, Hands, SEAMS};
@@ -531,6 +533,33 @@ impl Renderer {
                 ready: false,
             },
         );
+        true
+    }
+
+    /// Puts a new version of a chunk in the place of the old one, without a frame in which it is
+    /// missing. False if there was no room, in which case the old one stays.
+    pub fn replace_chunk(&mut self, style: Style, id: ChunkId, geometry: &ChunkGeometry) -> bool {
+        let key = (style, id);
+        let old = self.chunks.remove(&key);
+        // Still waiting, it would be written over the new one, or over its neighbour.
+        let waiting = self.uploads.iter().position(|(u, _)| *u == key).and_then(|i| self.uploads.remove(i));
+        if !self.add_chunk(style, id, geometry) {
+            self.chunks.extend(old.map(|c| (key, c)));
+            self.uploads.extend(waiting);
+            return false;
+        }
+        // It goes first, so that it is there before the next picture is drawn.
+        if let Some(i) = self.uploads.iter().position(|(u, _)| *u == key) {
+            let new = self.uploads.remove(i).unwrap();
+            self.uploads.push_front(new);
+        }
+        if let Some(old) = old {
+            if let Some(new) = self.chunks.get_mut(&key) {
+                // What is gone has to leave its shadow maps too, so the bounds still hold it.
+                (new.min, new.max) = (new.min.min(old.min), new.max.max(old.max));
+            }
+            self.retired.push((self.count, old.start, old.len));
+        }
         true
     }
 

@@ -1,6 +1,7 @@
 //! Splitting the city into chunks, and deciding which ones to have in memory.
 
 use crate::city::sees;
+use crate::edits::Edits;
 use crate::measure::{cell_at, cell_origin, CELL, STADION};
 use crate::piece::{Piece, Shape};
 use crate::styles::Style;
@@ -57,7 +58,8 @@ pub struct ChunkGeometry {
     pub max: Vec3,
 }
 
-pub fn generate(style: Style, id: ChunkId) -> ChunkGeometry {
+/// What is there, with everything that players have changed.
+pub fn generate(style: Style, id: ChunkId, edits: &Edits) -> ChunkGeometry {
     let n = TIERS[id.tier as usize].cells;
     let first = id.first_cell();
     let mut pieces = Vec::new();
@@ -65,7 +67,7 @@ pub fn generate(style: Style, id: ChunkId) -> ChunkGeometry {
         for z in 0..n {
             for x in 0..n {
                 let c = IVec3::new(x, y, z);
-                style.build_cell(first + c, id.tier, c.as_vec3() * CELL, &mut pieces);
+                style.build_cell(first + c, id.tier, c.as_vec3() * CELL, edits, &mut pieces);
             }
         }
     }

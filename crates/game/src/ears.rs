@@ -161,7 +161,7 @@ mod tests {
 
     #[test]
     fn walking_makes_steps_and_standing_makes_none() {
-        let mut p = Player::at(&Camera::at_view(0), Style::Refined);
+        let mut p = Player::at(&Camera::at_view(0), Style::Refined, Default::default());
         let mut heard = Heard::default();
         live(&mut p, &mut heard, Wish::default(), 1.0);
         assert_eq!(live(&mut p, &mut heard, Wish::default(), 3.0), []);
@@ -176,7 +176,7 @@ mod tests {
 
     #[test]
     fn a_long_fall_is_heard_as_one_break_and_one_gasp() {
-        let mut p = Player::at(&Camera::looking([1.4, 30.0, 14.0], [0.0, 0.0]), Style::Refined);
+        let mut p = Player::at(&Camera::looking([1.4, 30.0, 14.0], [0.0, 0.0]), Style::Refined, Default::default());
         assert_eq!(live(&mut p, &mut Heard::default(), Wish::default(), 10.0), [Cue::Break, Cue::Wake]);
     }
 }

@@ -206,7 +206,7 @@ fn fingerprint(ids: &[ChunkId]) -> u64 {
     let mut h = 0xcbf2_9ce4_8422_2325u64;
     let mut eat = |v: u32| h = (h ^ v as u64).wrapping_mul(0x0000_0100_0000_01b3);
     for &id in ids {
-        for p in generate(Style::Refined, id).pieces {
+        for p in generate(Style::Refined, id, &Edits::default()).pieces {
             p.pos.to_array().iter().chain(&p.half.to_array()).chain(&p.rot.to_array()).for_each(|f| eat(f.to_bits()));
             eat(p.shape.0 as u32 | (p.material as u32) << 8 | (p.seed as u32) << 16);
         }
@@ -230,7 +230,7 @@ fn any_view_in_the_city_fits_its_budget() {
             let views = views.clone();
             std::thread::spawn(move || {
                 let mine = views.into_iter().skip(n).step_by(4);
-                mine.map(|(name, at)| (wanted(at).iter().map(|id| generate(Style::Refined, *id).pieces.len()).sum::<usize>(), name, at)).max_by_key(|v| v.0).unwrap()
+                mine.map(|(name, at)| (wanted(at).iter().map(|id| generate(Style::Refined, *id, &Edits::default()).pieces.len()).sum::<usize>(), name, at)).max_by_key(|v| v.0).unwrap()
             })
         })
         .collect();

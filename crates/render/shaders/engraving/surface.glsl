@@ -85,6 +85,7 @@ void main() {
     if (material == TIMBER || material == IRON) {
         // Along the grain.
         way = inHalf.y > max(inHalf.x, inHalf.z) ? uv.yx : uv;
+        if (a.y > 0.999 && inHalf.x > inHalf.z) way = uv.yx;
         if (shape == COLUMN) way = inLocal.xy;
     }
     if (shape == ARCH || shape == ROSE) {
@@ -234,7 +235,16 @@ void main() {
         light = mix(max(light, plain * sat(light * 2.6)), light, smoothstep(18.0, 60.0, wide));
     }
     if (material == IRON) light *= 0.62;
-    if (material == TIMBER) light = light * 1.5 + 0.13;
+    if (material == TIMBER) {
+        light = light * 1.5 + 0.13;
+        // A plank is thin, but it is no joint. The joint is where it meets the next one.
+        joints = 0.0;
+        if (a.y > 0.999 && inHalf.y < 0.25) {
+            float step = max(stepOf(inLocal.z), 1e-5);
+            float edge = (inHalf.z - abs(inLocal.z)) / step;
+            joints = 0.85 * (1.0 - smoothstep(0.3, 1.3, edge)) * smoothstep(5.0, 14.0, inHalf.z / step);
+        }
+    }
 
     // The lamp you carry wipes ink off the page.
     light += lampOn(inPos, N);

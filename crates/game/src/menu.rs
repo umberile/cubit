@@ -10,10 +10,12 @@ enum Row {
     Set(Setting),
     Restore,
     Quit,
+    /// Everything you changed is undone. Asks once more.
+    Again,
 }
 
 /// The rows, each with the heading above it.
-const ROWS: [(Option<&str>, Row); 11] = [
+const ROWS: [(Option<&str>, Row); 12] = [
     (None, Row::Continue),
     (Some("Picture"), Row::Set(Setting::Brightness)),
     (None, Row::Set(Setting::View)),
@@ -25,6 +27,7 @@ const ROWS: [(Option<&str>, Row); 11] = [
     (Some("Sound"), Row::Set(Setting::Volume)),
     (None, Row::Restore),
     (None, Row::Quit),
+    (None, Row::Again),
 ];
 
 /// What has to happen after something was pressed.
@@ -34,6 +37,7 @@ pub enum Act {
     Changed,
     Close,
     Quit,
+    Again,
 }
 
 pub struct Menu {
@@ -43,6 +47,8 @@ pub struct Menu {
     mouse: [f32; 2],
     /// The choices could not be kept.
     pub unsaved: bool,
+    /// Begin again was pressed once.
+    sure: bool,
 }
 
 /// Where things are, in pixels.
@@ -56,7 +62,7 @@ struct Layout {
 }
 
 const WIDE: f32 = 560.0;
-const TALL: f32 = 796.0;
+const TALL: f32 = 858.0;
 const ROW: f32 = 42.0;
 
 impl Layout {
@@ -67,8 +73,8 @@ impl Layout {
         let page = [left, top, left + WIDE * unit, top + TALL * unit];
         let mut y = top + 112.0 * unit;
         let rows = ROWS.map(|(heading, row)| {
-            // Room for a heading, and a gap before the last two.
-            y += unit * if heading.is_some() { 46.0 } else if row == Row::Restore { 20.0 } else { 0.0 };
+            // Room for a heading, and gaps before the last three.
+            y += unit * if heading.is_some() { 46.0 } else if matches!(row, Row::Restore | Row::Again) { 20.0 } else { 0.0 };
             let rect = [left + 30.0 * unit, y, page[2] - 30.0 * unit, y + ROW * unit];
             y = rect[3];
             rect
@@ -84,7 +90,7 @@ impl Layout {
 impl Menu {
     /// `mouse` is where the pointer is, in pixels.
     pub fn new(mouse: [f32; 2]) -> Menu {
-        Menu { row: 0, held: None, mouse, unsaved: false }
+        Menu { row: 0, held: None, mouse, unsaved: false, sure: false }
     }
 
     /// Moves a setting by steps, and a switch to its other side.
@@ -103,6 +109,11 @@ impl Menu {
         match ROWS[self.row].1 {
             Row::Continue => Act::Close,
             Row::Quit => Act::Quit,
+            Row::Again if self.sure => Act::Again,
+            Row::Again => {
+                self.sure = true;
+                Act::Nothing
+            }
             Row::Restore => {
                 *settings = Settings::default();
                 Act::Changed
@@ -126,6 +137,7 @@ impl Menu {
             KeyCode::Escape => return Act::Close,
             _ => {}
         }
+        self.sure &= ROWS[self.row].1 == Row::Again;
         Act::Nothing
     }
 
@@ -143,6 +155,7 @@ impl Menu {
         self.mouse = at;
         if self.held.is_none() {
             self.row = layout.row_at(at).unwrap_or(self.row);
+            self.sure &= ROWS[self.row].1 == Row::Again;
         }
         self.slide(&layout, settings)
     }
@@ -202,6 +215,8 @@ impl Menu {
                 Row::Continue => words(&mut p, middle, "Continue", Align::Middle),
                 Row::Restore => words(&mut p, middle, "Restore the usual settings", Align::Middle),
                 Row::Quit => words(&mut p, middle, "Quit", Align::Middle),
+                Row::Again if self.sure => words(&mut p, middle, "Press again: everything you changed is lost", Align::Middle),
+                Row::Again => words(&mut p, middle, "Begin again", Align::Middle),
                 Row::Set(s) => {
                     let (a, v) = (s.about(), settings.get(*s));
                     words(&mut p, left, a.label, Align::Left);
@@ -230,6 +245,7 @@ impl Menu {
                 format!("{} × {}. {}", side(size[0]), side(size[1]), Setting::Resolution.about().hint)
             }
             Row::Set(s) => s.about().hint.into(),
+            Row::Again => "You wake at the gate. Your old save is kept as a copy.".into(),
             _ => String::new(),
         };
         p.text([middle, b - 24.0 * u], &hint, Face::Italic, 19.0 * u, Align::Middle, INK);
@@ -280,6 +296,12 @@ mod tests {
         assert_eq!(s, Settings::default());
         m.key(KeyCode::ArrowDown, false, &mut s);
         assert_eq!(m.key(KeyCode::Enter, false, &mut s), Act::Quit);
+        m.key(KeyCode::ArrowDown, false, &mut s);
+        assert_eq!(m.key(KeyCode::Enter, false, &mut s), Act::Nothing, "it asks first");
+        m.key(KeyCode::ArrowUp, false, &mut s);
+        m.key(KeyCode::ArrowDown, false, &mut s);
+        assert_eq!(m.key(KeyCode::Enter, false, &mut s), Act::Nothing, "and again after you went elsewhere");
+        assert_eq!(m.key(KeyCode::Enter, false, &mut s), Act::Again);
         assert_eq!(m.key(KeyCode::Escape, false, &mut s), Act::Close);
     }
 

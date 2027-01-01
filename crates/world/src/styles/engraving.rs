@@ -6,11 +6,14 @@
 
 use crate::build::*;
 use crate::city::{self, is_open, Part, Spot};
+use crate::edits::Edits;
 use crate::measure::CELL;
 use crate::piece::{Piece, Shape};
 use crate::rng::Rng;
 use glam::{IVec3, Quat, Vec3};
 use Material::*;
+
+mod works;
 
 /// Must match the constants in `crates/render/shaders/engraving/surface.frag`.
 #[derive(Clone, Copy)]
@@ -69,8 +72,8 @@ const INTO_WALL: Quat = Quat::from_xyzw(0.0, R2, 0.0, R2);
 /// Back wall of the deep recesses, behind the face of a wall.
 const RECESS: f32 = 78.0;
 
-pub fn build_cell(spot: &Spot, tier: u8, base: Vec3, out: &mut Vec<Piece>) {
-    let cell = spot.local;
+pub fn build_cell(spot: &Spot, tier: u8, base: Vec3, edits: &Edits, out: &mut Vec<Piece>) {
+    let (cell, start) = (spot.local, out.len());
     // Away from the nave the shader cannot know where the walls are, and is told.
     let marked = matches!(spot.part, Part::Court | Part::Chasm | Part::Deep(_));
     for_walls(spot, tier, base, out, |f, side| {
@@ -92,6 +95,7 @@ pub fn build_cell(spot: &Spot, tier: u8, base: Vec3, out: &mut Vec<Piece>) {
         let mut f = free_frame(spot, tier, base, out);
         f.mark = if marked { 5 } else { 0 };
         nave(&mut f, spot, tier);
+        works::build(spot, tier, base, edits, out, start);
     }
 }
 
@@ -524,7 +528,7 @@ fn nave(f: &mut Frame, spot: &Spot, tier: u8) {
         sentinel(f, spot);
     }
     if cell.z.abs() == 1 && cell.y == -1 && !chasm {
-        walkway(f, cell.z as f32, city::is_crossing(cell), tier);
+        walkway(f, cell.z as f32, city::is_crossing(cell), works::has_drawbridge(spot), tier);
     }
     if has_giants(cell) && cell.z == 0 {
         if cell.y == 0 && peopled(spot, 9) {
@@ -567,8 +571,11 @@ fn street(f: &mut Frame, crossing: bool, tier: u8) {
                 for i in 0..4 {
                     let x = -H + (i as f32 + 0.5) * CELL / 4.0;
                     let rot = if s > 0.0 { ABOUT } else { Quat::IDENTITY };
+                    // Anyone can break these. See `works.rs`.
+                    f.part = works::statue(s, i);
                     f.block(Ashlar, [x, top + 3.0, s * (STREET_HALF + 4.0)], [3.6, 3.0, 3.6]);
                     f.put_rot(ANGEL, Figure, [x, top + 17.0, s * (STREET_HALF + 4.0)], [5.5, 11.5, 4.5], rot);
+                    f.part = 0;
                 }
             }
             for i in 0..8 {
@@ -593,7 +600,7 @@ fn street(f: &mut Frame, crossing: bool, tier: u8) {
 }
 
 /// The path at the foot of each nave wall.
-fn walkway(f: &mut Frame, side: f32, open_behind: bool, tier: u8) {
+fn walkway(f: &mut Frame, side: f32, open_behind: bool, drawbridge: bool, tier: u8) {
     let edge = side * (H - WALKWAY);
     let mid = side * (H - WALKWAY / 2.0);
     match tier {
@@ -604,8 +611,10 @@ fn walkway(f: &mut Frame, side: f32, open_behind: bool, tier: u8) {
                 for s in [-1.0, 1.0] {
                     f.block(Ashlar, [s * (H + 22.0) / 2.0, H - 2.0, edge], [(H - 22.0) / 2.0, 3.2, 1.4]);
                 }
-                // Carry the crossing street over the drop.
-                f.block(Ashlar, [0.0, H - 4.0, -side * 21.0], [22.0, 3.8, 114.0]);
+                // Carry the crossing street over the drop, unless a drawbridge does.
+                if !drawbridge {
+                    f.block(Ashlar, [0.0, H - 4.0, -side * 21.0], [22.0, 3.8, 114.0]);
+                }
             } else {
                 f.block(Ashlar, [0.0, H - 2.0, edge], [H, 3.2, 1.4]);
             }
