@@ -16,21 +16,28 @@ A style can build on another. Refined Engraving uses Engraving's pieces, meshes 
 
 ## The plan
 
-`city.rs` says which cells are open. A cell is 185 m. X runs along the nave, and the gate is at
-x = +1,110,000. Y is up; the street is at y = 0. Z runs across the nave. Cells with y >= 0 are the
-upper city, cells below are the underlayer, and `is_outside` marks the outer face of the city.
+`city.rs` says which cells are open, anywhere in the cube. A cell is 185 m. `build_cell` gets a `Spot`:
+where the cell is, and what kind of place it belongs to.
+
+* `spot.local` is the cell as seen from its own hall, and decides shapes. X runs along the hall, and
+  inward is -X. Y is up; the street is at y = 0. Z runs across it, and the middle is z = 0. Cells with
+  y >= 0 are the upper city, cells below are the underlayer.
+* `spot.cell` is its place in the world. Ask `is_open` about neighbours with it, and take randomness
+  from it. Mixing the two up gives no error, only wrong walls or the same numbers everywhere.
+
+`is_outside` marks the outer face of the city.
 `build.rs` has the tools: `for_walls`, `for_floors`, `free_frame`, and a `Frame` to place pieces.
 
 These things stay the same in every style, because the player stands on them:
 
 * the street: 46 m half-width, top at y = 0, along z = 0
 * the walkways: 34 m out from the foot of each nave wall, top at y = 0
-* the gate stays open, and nothing may block the nave or stand at the five viewpoints
+* the gates stay open, and nothing may block a nave or stand at the five viewpoints
 
 ## Pieces
 
-A piece is a shape stretched to a box, with a rotation, a material number (0-255, yours to define)
-and a random seed. Slots 0-3 are shared shapes,
+A piece is a shape stretched to a box, with a rotation, a material number (0-255, yours to define;
+Engraving keeps the upper four bits for `Frame::mark`, which tells its shader which way a wall faces) and a random seed. Slots 0-3 are shared shapes,
 which a style may also replace for itself. Slots from `Shape::OWN` to 15 are yours: fill them
 in `Look::shapes` with `ShapeSet::define`. Meshes stay within -1..1, wind counter-clockwise seen from
 outside, and can carry smooth or flat normals. `define_far` gives a cheaper one for the distance.
@@ -46,8 +53,9 @@ Budgets, per view: under 600,000 pieces, under 15 million triangles including sh
 ## Shading
 
 `common.glsl` has the frame data `F`, noise, and the simulation's `powerAt` and `insideAt`. Positions
-are metres relative to the camera. For patterns fixed to the world, add `F.inward`, `F.height` and
-`F.across`, which say where the camera is, or use the shape's own coordinates.
+are metres relative to the camera. `F.inward`, `F.height` and `F.across` say where the camera is
+in its hall. For patterns fixed to the world, start from `F.phase` instead: the same three, kept small, because a
+shader can no longer tell neighbouring millimetres apart a thousand kilometres from the gate.
 `surface.frag` writes linear HDR colour (alpha 1 exempts a surface from ambient occlusion) and the
 normal. `shadow.glsl` gives `sunlit`, `lampOn` for the lamp in your hand, `sunlitAir` for shafts of light, and `solidTowardsSun` for light
 soaking through thin walls. `tone.glsl` gives `toScreen`. `F.turn` and

@@ -37,6 +37,20 @@ Use these to settle arguments. A feature that serves none of them is cut.
 
 There is **one city**, the same for every player, generated from a fixed seed. Landmarks will be built by hand and set into it. Players can compare notes, and a secret found by one person exists for everyone.
 
+### The plan · Decided, built
+
+`crates/world/src/city.rs` answers what is at any place in the cube, from that place alone.
+
+- **Four wedges**, one behind each side wall, meeting at the centre. Each is the eastern one turned.
+- **156 storeys** in each, 14 km apart. Everything a storey does happens around its street.
+- **Halls** run inward on every storey, 93 side by side. Halls -33, 0 and 33 of the lowest storey begin at a gate. That makes twelve. Smaller streets cross them and lead to the next hall, 22 km away.
+- **A hall changes every 9 km.** Its vault can come down low, its walls can step back into a court with four giants, or the ground can fall away on both sides of the street. Here and there a pair of giants is not as it should be.
+- **Higher is barer.** At the street everyone is there, carved in ranks. At the top there is hardly a figure left, and the architecture goes on without them.
+- **The open centre.** The middle halls end at an edge. Beyond it there is nothing but light, and the front of the city behind you. Every other hall ends at a wall, where the light seemed to be.
+- **Below the lowest storey** lie the twelve foundations, each a gallery under every hall, with its own height and width, joined by pits. For now they are outlines: the same dark masonry in twelve proportions.
+
+*The case against:* 58,032 halls come from one pattern with a handful of variations. The plan gives rhythm and not meaning. Hand-built places, and the state of each district (M4), have to bring that.
+
 ### Three layers · Proposed
 
 - **The Upper City.** White stone, gold and stillness. There is no sun and no night: light comes from the centre of the city, so the way inward is always brighter and the way out is always darker. That makes the light itself a compass.
@@ -258,7 +272,9 @@ A 32-bit float can only place things to within about 12 cm at the edge of the ci
 - Detail comes in three **tiers** that only ever add to each other. Distant views use the first tier, so there is no separate simplification step.
 - Generation uses integer hashing and basic arithmetic only. Functions such as `sin` give slightly different answers on different machines, and everyone must get the same city. A test fingerprints the result.
 
-*Today* this covers one slice: the nave behind an eastern gate and the depth under it. *Next* comes a plan for the whole cube, worked out from large to small: layer, ward, district, hall, cell. Any place can then be generated without generating its surroundings.
+- The plan works from large to small: wedge, storey, hall, reach, cell. Any place can be generated without its surroundings.
+- The engine never turns anything. It lays the four wedges side by side, 3,000 km apart, so that inward is west in all of them and light, shaders and styles only know one direction. `truth` gives the real place, for distances and for telling people.
+- Only the storey you are on is loaded. The light falls from so high that the ones above would block it.
 
 ### Streaming
 
