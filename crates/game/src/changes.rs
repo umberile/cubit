@@ -10,6 +10,7 @@ use crate::solid::Hindrance;
 use cubit_render::{Align, Face, Page, INK, PAPER};
 use cubit_sound::Cue;
 use cubit_world::edits::Verb;
+use cubit_world::stops::{stop_foot, stop_near};
 use cubit_world::{Change, Edits, Kind, PartId, Style};
 use glam::{DVec3, IVec3};
 use std::path::Path;
@@ -30,6 +31,8 @@ pub struct Changes {
     /// The right mouse button is held.
     pub aiming: bool,
     target: Option<PartId>,
+    /// The menu or a sheet lies over whatever there is to say.
+    pub covered: bool,
     /// What there is to say, and since when it can be read.
     notice: Option<(String, Option<Instant>)>,
     /// What the next save will say, apart from the changes themselves.
@@ -70,6 +73,7 @@ impl Changes {
             keeper,
             aiming: false,
             target: None,
+            covered: false,
             notice: notice.map(|n| (n, None)),
             now,
             kept: (None, Instant::now()),
@@ -86,14 +90,21 @@ impl Changes {
         if let Some([gold, open]) = self.now.wounds {
             player.wounds = Wounds::with(gold, open);
         }
-        // HOME: when `Player` gets a place to wake, set it from `self.now.home` here.
+        let home = self.now.home.and_then(stop_near);
+        // Whoever starts at a cage of their own choice has just used that one.
+        player.home = if place { home.or(player.home) } else { player.home.or(home) };
         let Some(feet) = self.now.feet.filter(|_| place) else { return };
         // A hair higher, or the ground itself would be in the way.
         let body = Body::standing(feet + DVec3::Y * 0.005);
         if !player.solids.has_room(&body.capsule()) {
             // That a save cannot be kept matters more.
             if self.notice.is_none() {
-                self.say("The place where you stood is gone. You wake at the gate.");
+                let whence = if player.home.is_some() { "last cage" } else { "gate" };
+                self.say(&format!("The place where you stood is gone. You wake at the {whence}."));
+            }
+            if player.home.is_some() {
+                player.body = Body::standing(player.wakes_at());
+                *camera = Camera { position: player.eye(), yaw: 0.0, pitch: 0.0, ..*camera };
             }
             return;
         }
@@ -104,15 +115,15 @@ impl Changes {
 
     /// Once in every frame: where you are, and what you aim at.
     pub fn follow(&mut self, player: &Player, camera: &Camera, flying: bool) {
-        // Opening the window can take longer than a message stays.
-        if let Some((_, since)) = &mut self.notice {
+        // Opening the window can take longer than a message stays, and so can a look at the menu.
+        if let Some((_, since)) = self.notice.as_mut().filter(|_| !self.covered) {
             since.get_or_insert_with(Instant::now);
         }
         if !flying && player.body.stance == Stance::Ground {
             self.now.feet = Some(player.body.feet);
             self.now.look = [camera.yaw, camera.pitch].map(f32::to_degrees);
         }
-        self.target = if self.aiming && !flying { player.solids.aim(camera.position, camera.forward(), REACH) } else { None };
+        self.target = if self.aiming && !flying && player.closed() < 0.5 { player.solids.aim(camera.position, camera.forward(), REACH) } else { None };
         let moved = match (self.now.feet, self.kept.0) {
             (Some(a), Some(b)) => a.distance(b) > 1.0,
             (now, _) => now.is_some(),
@@ -130,7 +141,7 @@ impl Changes {
     /// Writes everything down.
     pub fn keep(&mut self, player: &Player) {
         self.now.wounds = Some([player.wounds.gold(), player.wounds.black()]);
-        // HOME: when `Player` has a place to wake, copy it into `self.now.home` here.
+        self.now.home = player.home.and_then(stop_foot);
         self.now.edits = (*self.edits).clone();
         self.keeper.put(&self.now);
         self.kept = (self.now.feet, Instant::now());
@@ -261,6 +272,7 @@ fn describe(kind: Kind, now: Option<Change>) -> Option<(&'static str, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cubit_world::stops::Stop;
     use crate::body::Wish;
     use crate::camera::EAST;
     use glam::Vec3;
@@ -576,5 +588,56 @@ mod tests {
         assert!(!start(at(17.0, 3.0, 292.5), &[]), "so deep in its pier that no side of it is near");
         assert!(!start(at(2.0, 0.0, 120.0), &[]), "on a bridge that is not down");
         assert!(!start(at(900.0, 0.0, 600.0), &[]), "in solid stone");
+    }
+
+    #[test]
+    fn the_last_cage_is_kept_and_you_wake_there_if_your_place_is_gone() {
+        let f = folder("home");
+        let cage = Stop { side: 1, level: -3, hall: 5, g: 176 };
+        let mut c = Changes::open(Some(&f));
+        let mut camera = Camera::at_view(0);
+        let mut p = Player::at(&camera, Style::Refined, c.edits.clone());
+        assert_eq!(p.home, None);
+        p.home = Some(cage);
+        c.follow(&p, &camera, false);
+        // In solid stone, as if the city had been rebuilt.
+        c.now.feet = Some(at(900.0, 0.0, 600.0));
+        c.keep(&p);
+        drop(c);
+        let mut c = Changes::open(Some(&f));
+        let mut p = Player::at(&camera, Style::Refined, c.edits.clone());
+        c.resume(&mut p, &mut camera, true);
+        assert_eq!((p.home, stop_near(p.body.feet)), (Some(cage), Some(cage)));
+        assert!(camera.position.distance(p.eye()) < 1e-6);
+        // Whoever asked for another place gets it, and still knows the cage.
+        let mut camera = Camera::at_view(0);
+        let mut p = Player::at(&camera, Style::Refined, c.edits.clone());
+        c.resume(&mut p, &mut camera, false);
+        assert_eq!((p.home, camera.position), (Some(cage), Camera::at_view(0).position));
+        // To begin again is to forget it.
+        c.begin_again(&mut p, &mut camera).unwrap();
+        assert_eq!((p.home, c.now.home), (None, None));
+    }
+
+    #[test]
+    fn nobody_reads_through_the_menu_or_aims_in_the_dark() {
+        let mut c = Changes::open(None);
+        let camera = Camera::at_view(0);
+        let mut p = Player::at(&camera, Style::Refined, c.edits.clone());
+        (c.covered, c.aiming) = (true, true);
+        c.say("Something.");
+        c.follow(&p, &camera, false);
+        assert!(c.notice.as_ref().unwrap().1.is_none(), "the time to read it has not begun");
+        c.covered = false;
+        c.follow(&p, &camera, false);
+        assert!(c.notice.as_ref().unwrap().1.is_some());
+        let cage = Stop { side: 0, level: 0, hall: 0, g: 1 };
+        p.leave(cage, Stop { g: 8, ..cage });
+        while p.closed() < 0.6 {
+            p.step(&Default::default(), DT);
+        }
+        c.target = Some(PartId { cell: glam::IVec3::ZERO, part: 8 });
+        c.follow(&p, &camera, false);
+        assert_eq!(c.target, None);
     }
 }

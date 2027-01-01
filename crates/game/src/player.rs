@@ -4,7 +4,9 @@ use crate::body::{Body, Stance, Wish, BREAKS, EYE};
 use crate::camera::Camera;
 use crate::hands::{Doing, Motion, Wounds};
 use crate::solid::Solids;
+use crate::travel::{Journey, Turn, MOST};
 use cubit_render::Hands;
+use cubit_world::stops::{stop_near, Stop};
 use cubit_world::{Edits, Style};
 use glam::DVec3;
 use std::sync::Arc;
@@ -19,8 +21,12 @@ const LOWERS: f32 = 5.0;
 pub enum Event {
     /// Landed this hard, in metres per second.
     Broke(f32),
-    /// Fell out through the gate.
+    /// Fell out through the gate, or into the open centre.
     Lost,
+    /// Is somewhere else now, with the eyes still shut.
+    Carried,
+    /// Wakes up there.
+    Arrived(Journey),
 }
 
 pub struct Player {
@@ -31,8 +37,16 @@ pub struct Player {
     doing: Doing,
     /// Seconds since something broke.
     down: Option<f32>,
-    /// Waking up at the gate instead of where you fell.
+    /// Waking up somewhere else instead of where you fell.
     lost: bool,
+    /// Seconds spent waiting for that place to be there.
+    waits: Option<f32>,
+    pub journey: Option<Journey>,
+    /// The last cage you used. Without one it is the gate you wake up at.
+    pub home: Option<Stop>,
+    /// Whether everything around is loaded, and the true time since the last step, which `dt` cuts short.
+    settled: bool,
+    passed: f32,
     /// Seconds left of looking at the hands without being asked to.
     shows: f32,
     /// Holding the hands up, until told otherwise.
@@ -56,6 +70,11 @@ impl Player {
             doing: Doing::Idle,
             down: None,
             lost: false,
+            waits: None,
+            journey: None,
+            home: stop_near(camera.position - DVec3::Y * EYE),
+            settled: true,
+            passed: 0.0,
             shows: 0.0,
             looking: false,
             lying: 0.0,
@@ -66,6 +85,39 @@ impl Player {
 
     pub fn move_to(&mut self, camera: &Camera) {
         self.body = Body::standing(camera.position - DVec3::Y * EYE);
+        self.journey = None;
+    }
+
+    /// Changes what everything is made of. At a cage the ground can be at another height then, and
+    /// whoever stands or sleeps there comes along.
+    pub fn restyle(&mut self, style: Style) {
+        if let Some(stop) = stop_near(self.body.feet) {
+            self.body.feet.y += stop.rise(style) - stop.rise(self.solids.style);
+        }
+        self.solids = Solids::new(style, self.solids.edits.clone());
+    }
+
+    /// Whether there is nothing that keeps you from using a cage.
+    pub fn can_leave(&self) -> bool {
+        self.down.is_none() && self.journey.is_none()
+    }
+
+    /// Falls asleep in a cage.
+    pub fn leave(&mut self, from: Stop, to: Stop) {
+        self.home = Some(from);
+        self.looking = false;
+        self.journey = Some(Journey::new(from, to));
+    }
+
+    /// Call before every step: eyes stay shut until the place they open on is there.
+    pub fn wait(&mut self, settled: bool, passed: f32) {
+        (self.settled, self.passed) = (settled, passed);
+    }
+
+    /// The place at the last cage, or at the gate.
+    pub fn wakes_at(&self) -> DVec3 {
+        let gate = || Camera::at_view(0).position - DVec3::Y * EYE;
+        self.home.and_then(|h| h.landing(self.solids.style)).unwrap_or_else(gate)
     }
 
     pub fn mend(&mut self) -> bool {
@@ -79,7 +131,8 @@ impl Player {
     pub fn step(&mut self, wish: &Wish, dt: f32) -> Option<Event> {
         let mut event = None;
         let walked = self.body.walked;
-        let wish = if self.down.is_some_and(|t| t < MOVES) { Wish::default() } else { *wish };
+        let helpless = self.down.is_some_and(|t| t < MOVES) || self.journey.is_some() && self.closed() > 0.5;
+        let wish = if helpless { Wish::default() } else { *wish };
         self.landed = self.body.step(&mut self.solids, &wish, dt);
         if let Some(speed) = self.landed.filter(|s| *s > BREAKS) {
             event = Some(Event::Broke(speed));
@@ -92,17 +145,39 @@ impl Player {
             self.down = Some(0.0);
             self.looking = false;
         }
+        let wakes_at = self.wakes_at();
         if let Some(t) = &mut self.down {
             *t += dt;
             if self.lost && *t > 0.6 {
                 self.lost = false;
-                self.body = Body::standing(Camera::at_view(0).position - DVec3::Y * EYE);
+                self.waits = Some(0.0);
+                self.body = Body::standing(wakes_at);
+            } else if let Some(waited) = &mut self.waits {
+                *waited += self.passed;
+                if self.settled || *waited > MOST {
+                    self.waits = None;
+                } else {
+                    *t = t.min(OPENS);
+                }
             }
             if *t > OPENS {
                 self.shows = self.shows.max((LOWERS - *t).min(0.1));
             }
             if *t > LOWERS {
                 self.down = None;
+            }
+        }
+        if let Some(mut j) = self.journey {
+            let turn = j.follow(dt, self.passed.max(dt), self.settled);
+            self.journey = (turn != Turn::Over).then_some(j);
+            match turn {
+                Turn::Move => {
+                    self.home = Some(j.to);
+                    self.body = Body::standing(self.wakes_at());
+                    event = Some(Event::Carried);
+                }
+                Turn::Wake => event = Some(Event::Arrived(j)),
+                Turn::Nothing | Turn::Over => {}
             }
         }
         let lies = if self.down.is_some_and(|t| t < OPENS + 0.3) { 1.15 } else { 0.0 };
@@ -132,7 +207,8 @@ impl Player {
     /// 1 when the eyes are shut.
     pub fn closed(&self) -> f32 {
         let ease = |x: f32| x.clamp(0.0, 1.0).powi(2) * (3.0 - 2.0 * x.clamp(0.0, 1.0));
-        self.down.map_or(0.0, |t| ease(t / 0.12) * (1.0 - ease((t - OPENS) / 1.4)))
+        let down = self.down.map_or(0.0, |t| ease(t / 0.12) * (1.0 - ease((t - OPENS) / 1.4)));
+        down.max(self.journey.map_or(0.0, |j| j.closed()))
     }
 
     pub fn hands(&self, time: f32) -> Hands {
@@ -168,5 +244,84 @@ mod tests {
         }
         assert_eq!(events, [Event::Lost]);
         assert!(p.eye().distance(Camera::at_view(0).position) < 1.0, "woke up at {}", p.eye());
+    }
+
+    const DT: f32 = 1.0 / 60.0;
+
+    /// Lives on until nothing happens any more, in a city that is there `loads` seconds after every leap.
+    fn live(p: &mut Player, wish: Wish, loads: f32) -> Vec<Event> {
+        let (mut events, mut since, mut calm, mut last) = (Vec::new(), 99.0, 0.0, p.body.feet);
+        while calm < 3.0 {
+            p.wait(since > loads, DT);
+            let event = p.step(&wish, DT);
+            since = if p.body.feet.distance(last) > 5.0 { 0.0 } else { since + DT };
+            calm = if event.is_some() || p.journey.is_some() || p.down.is_some() || p.body.stance == Stance::Air { 0.0 } else { calm + DT };
+            last = p.body.feet;
+            events.extend(event);
+        }
+        events
+    }
+
+    #[test]
+    fn a_journey_ends_at_its_cage_with_open_eyes() {
+        let from = Stop { side: 0, level: 0, hall: 0, g: 1 };
+        for (to, loads) in [
+            (Stop { side: 2, level: 40, hall: 12, g: 2000 }, 1.0),
+            (Stop { side: 3, level: -4, hall: -7, g: 464 }, 12.0),
+            (Stop { side: 0, level: 155, hall: 46, g: 428 }, 1e9),
+        ] {
+            let mut p = Player::at(&Camera::at_view(0), Style::Refined, Arc::default());
+            p.leave(from, to);
+            let events = live(&mut p, Wish::default(), loads);
+            let [Event::Carried, Event::Arrived(j)] = events[..] else { panic!("{events:?}") };
+            assert_eq!((j.to, p.home, stop_near(p.body.feet)), (to, Some(to), Some(to)));
+            assert_eq!((p.closed(), p.wounds.black(), p.solids.leaks), (0.0, 1, 0));
+            assert!(p.body.feet.distance(to.landing(Style::Refined).unwrap()) < 0.3, "ended at {}", p.body.feet);
+            assert!(j.loaded.is_some() == (loads < 30.0));
+        }
+    }
+
+    #[test]
+    fn another_style_buries_nobody_at_a_cage() {
+        let to = Stop { side: 1, level: -2, hall: 3, g: 128 };
+        for (old, new) in [(Style::Refined, Style::Lattice), (Style::Lattice, Style::Refined), (Style::Engraving, Style::Ossuary)] {
+            let mut p = Player::at(&Camera::at_view(0), old, Arc::default());
+            p.leave(Stop { side: 0, level: 0, hall: 0, g: 1 }, to);
+            // Once in the middle of the sleep, and once more after it.
+            let mut events = Vec::new();
+            while !p.journey.is_some_and(|j| j.is_asleep()) {
+                events.extend(p.step(&Wish::default(), DT));
+            }
+            for style in [new, old] {
+                p.restyle(style);
+                events.extend(live(&mut p, Wish::default(), 1.0));
+                assert!(p.body.feet.distance(to.landing(style).unwrap()) < 0.3, "{old:?} {new:?}: at {}", p.body.feet);
+            }
+            assert!(matches!(events[..], [Event::Carried, Event::Arrived(_)]), "{events:?}");
+        }
+    }
+
+    #[test]
+    fn whoever_falls_into_the_centre_wakes_at_the_last_cage() {
+        let hall = cubit_world::city::Address { side: 1, hall: 0, storey: 5 };
+        let mut p = Player::at(&Camera::within(hall, [5879.5, EYE, 5.0], [0.0; 2]), Style::Refined, Arc::default());
+        let last = Stop { side: 1, level: 5, hall: 2, g: 1448 };
+        p.home = Some(last);
+        let walk = Wish { walk: glam::Vec3::NEG_X, run: true, ..Wish::default() };
+        let mut shut = 0.0;
+        for _ in 0..200 * 60 {
+            // The place takes five seconds to appear.
+            p.wait(shut > 5.0, DT);
+            if p.step(&walk, DT) == Some(Event::Lost) {
+                shut = DT;
+            } else if shut > 0.0 && p.closed() > 0.99 {
+                shut += DT;
+            } else if shut > 0.0 && p.closed() == 0.0 {
+                break;
+            }
+        }
+        assert!(shut > 5.0, "the eyes opened after {shut} s");
+        assert!(p.body.feet.distance(last.landing(Style::Refined).unwrap()) < 60.0, "woke up at {}", p.body.feet);
+        assert_eq!(p.solids.leaks, 0);
     }
 }

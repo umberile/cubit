@@ -166,7 +166,7 @@ pub enum Hindrance {
 
 pub struct Solids {
     pub style: Style,
-    edits: Arc<Edits>,
+    pub edits: Arc<Edits>,
     shapes: Vec<Tree>,
     /// Pieces by the cell that owns them, relative to its corner. They can reach into other cells.
     cells: HashMap<(IVec3, u8), Vec<Piece>>,

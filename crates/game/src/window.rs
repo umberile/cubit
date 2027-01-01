@@ -9,12 +9,13 @@ use crate::log::{self, Tally};
 use crate::menu::{self, Act, Menu};
 use crate::player::{Event, Player};
 use crate::settings::{Setting, Settings};
-use crate::solid::Solids;
+use crate::travel::{self, Sheet};
 use crate::{shot::summary, streamer::Streamer, tour::Tour};
 use cubit_render::{Page, Renderer, View};
 use cubit_sound::Cue;
 use cubit_world::city::{shade, Address};
 use cubit_world::measure::{cell_at, HALF_CITY};
+use cubit_world::stops::{stop_near, Stop};
 use cubit_world::{Style, STADION};
 use glam::{IVec3, Vec3};
 use std::collections::HashSet;
@@ -61,6 +62,8 @@ struct App {
     saved: Settings,
     /// While it is open, the game stands still.
     menu: Option<Menu>,
+    /// The same goes for the sheet at a cage.
+    sheet: Option<Sheet>,
     cursor: [f32; 2],
     /// Seconds of game.
     time: f64,
@@ -131,6 +134,7 @@ pub fn open(start: Start) -> Result<(), String> {
         settings,
         saved: settings,
         menu: None,
+        sheet: None,
         cursor: [-1.0; 2],
         time: 0.0,
         quit: false,
@@ -282,19 +286,53 @@ impl App {
         }
     }
 
+    /// The cage that is close enough to use.
+    fn cage(&self) -> Option<Stop> {
+        let can = !self.flying && self.tour.is_none() && self.player.can_leave();
+        can.then(|| stop_near(self.player.body.feet)).flatten()
+    }
+
+    fn open_sheet(&mut self) {
+        let Some(here) = self.cage() else { return };
+        let luck = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_nanos() as u64);
+        self.capture(false);
+        self.jump = false;
+        self.sheet = Some(Sheet::new(here, self.cursor, luck));
+    }
+
+    /// Does what was chosen on the sheet.
+    fn travel(&mut self, act: travel::Act) {
+        if let travel::Act::Go(to) = act {
+            if let Some(from) = self.cage() {
+                self.player.leave(from, to);
+            }
+        }
+        if act != travel::Act::Nothing {
+            self.sheet = None;
+            self.capture(true);
+        }
+    }
+
     fn size(&self) -> [f32; 2] {
         self.window.as_ref().map_or([1.0; 2], |w| [w.inner_size().width as f32, w.inner_size().height as f32])
     }
 
     /// What lies over the picture.
     fn page(&self) -> Page {
+        // Nothing can be aimed at in the dark.
+        let awake = self.player.closed() < 0.5;
         let mut page = match &self.menu {
             Some(menu) => return menu.page(&self.settings, self.size()),
+            None if self.sheet.is_some() => return self.sheet.as_ref().unwrap().page(self.size()),
             None if self.tour.is_some() => return Page::default(),
-            None if self.captured => Page::default(),
+            None if self.captured => match self.player.journey.filter(|_| !self.flying) {
+                Some(j) if j.is_asleep() => travel::dream(j.km, self.size()),
+                _ if self.cage().is_some() && !self.changes.aiming => menu::note("Press E to go somewhere else with this cage.", self.size()),
+                _ => Page::default(),
+            },
             None => menu::note("Click to look around. Esc opens the menu.", self.size()),
         };
-        self.changes.print(&mut page, self.size(), self.streamer.style, self.flying, self.captured);
+        self.changes.print(&mut page, self.size(), self.streamer.style, self.flying, self.captured && awake);
         page
     }
 
@@ -337,6 +375,7 @@ impl App {
             KeyCode::Escape => self.open_menu(),
             KeyCode::F10 => self.hiding = self.hide(!self.hiding),
             KeyCode::F12 => self.start_tour(),
+            KeyCode::KeyE => self.open_sheet(),
             KeyCode::Space => self.jump = true,
             KeyCode::KeyH => self.player.looking = !self.player.looking,
             KeyCode::KeyG => {
@@ -400,7 +439,7 @@ impl App {
         let ms = (now - self.last).as_secs_f32() * 1e3;
         // After a pause, continue from where we were instead of leaping.
         let dt = (now - self.last).min(Duration::from_millis(100)).as_secs_f64();
-        let paused = self.menu.is_some();
+        let paused = self.menu.is_some() || self.sheet.is_some();
         self.time += if paused { 0.0 } else { dt };
         self.last = now;
 
@@ -439,6 +478,8 @@ impl App {
             let (ahead, right) = (Vec3::new(-cos, 0.0, sin), Vec3::new(-sin, 0.0, -cos));
             let walk = (ahead * push.z + right * push.x).clamp_length_max(1.0);
             let wish = Wish { walk, run: fast, jump, climb: self.held.contains(&KeyCode::Space) };
+            let settled = self.streamer.is_settled() && renderer.is_settled() && self.next.is_none();
+            self.player.wait(settled, ms / 1e3);
             event = self.player.step(&wish, dt as f32);
             match event {
                 Some(Event::Broke(speed)) => log::line(&format!(
@@ -447,7 +488,24 @@ impl App {
                     self.player.wounds.black(),
                     self.player.wounds.gold()
                 )),
-                Some(Event::Lost) => log::line("fell out of the city, and woke up at the gate"),
+                Some(Event::Lost) => log::line(&format!(
+                    "fell out of the city, and wakes up at the {}",
+                    if self.player.home.is_some() { "last cage" } else { "gate" }
+                )),
+                // Inward, towards the light.
+                Some(Event::Carried) => (self.camera.yaw, self.camera.pitch) = (0.0, 0.0),
+                Some(Event::Arrived(j)) => {
+                    // Once more, because the mouse may have moved in the dark.
+                    (self.camera.yaw, self.camera.pitch) = (0.0, 0.0);
+                    log::line(&format!(
+                        "travelled {:.1} km, from {} to {}. Slept {:.1} s, and everything was there after {}",
+                        j.km,
+                        travel::brief(j.from),
+                        travel::brief(j.to),
+                        j.slept.unwrap_or(0.0),
+                        j.loaded.map_or("more than that".into(), |s| format!("{s:.1} s"))
+                    ));
+                }
                 None => {}
             }
             self.camera.position = self.player.eye();
@@ -463,6 +521,7 @@ impl App {
             self.motion.forget();
         }
         if self.tour.is_none() {
+            self.changes.covered = paused;
             self.changes.follow(&self.player, &self.camera, self.flying);
         }
         self.motion.follow(&self.camera, dt);
@@ -472,7 +531,7 @@ impl App {
             if next.is_settled() && renderer.is_settled() {
                 renderer.clear_style(self.streamer.style);
                 self.streamer = self.next.take().unwrap();
-                self.player.solids = Solids::new(self.streamer.style, self.changes.edits.clone());
+                self.player.restyle(self.streamer.style);
                 log::line(&format!("now in {}", self.streamer.style.name()));
             }
         }
@@ -518,6 +577,7 @@ impl App {
             let doing = match self.player.body.stance {
                 _ if paused => "paused".into(),
                 _ if self.flying => format!("flying, {:.0} m/s", self.camera.speed),
+                _ if self.player.journey.is_some() => "asleep in the cage".into(),
                 Stance::Ground => "on foot".into(),
                 Stance::Air => "in the air".into(),
                 Stance::Climbing => "climbing".into(),
@@ -622,10 +682,19 @@ impl ApplicationHandler for App {
                 if let Some(menu) = &mut self.menu {
                     let act = menu.point(self.cursor, size, &mut self.settings);
                     self.act(act);
+                } else if let Some(sheet) = &mut self.sheet {
+                    sheet.point(self.cursor, size);
                 }
             }
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
                 let (size, pressed) = (self.size(), state == ElementState::Pressed);
+                if let (None, Some(sheet)) = (&self.menu, &mut self.sheet) {
+                    let act = if pressed { sheet.press(size) } else { travel::Act::Nothing };
+                    if !pressed {
+                        sheet.release();
+                    }
+                    return self.travel(act);
+                }
                 match &mut self.menu {
                     Some(menu) if pressed => {
                         let act = menu.press(size, &mut self.settings);
@@ -637,18 +706,32 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::MouseInput { state, button: MouseButton::Right, .. } => {
-                self.changes.aiming = self.captured && self.menu.is_none() && state == ElementState::Pressed;
+                self.changes.aiming = self.captured && state == ElementState::Pressed;
             }
-            WindowEvent::MouseWheel { delta, .. } => self.camera.change_speed(match delta {
-                MouseScrollDelta::LineDelta(_, y) => y as f64,
-                MouseScrollDelta::PixelDelta(PhysicalPosition { y, .. }) => y / 40.0,
-            }),
+            WindowEvent::MouseWheel { delta, .. } => {
+                let notches = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y as f64,
+                    MouseScrollDelta::PixelDelta(PhysicalPosition { y, .. }) => y / 40.0,
+                };
+                match &mut self.sheet {
+                    Some(sheet) => sheet.wheel(notches, self.held.contains(&KeyCode::ShiftLeft)),
+                    None => self.camera.change_speed(notches),
+                }
+            }
             WindowEvent::KeyboardInput { event, .. } => {
                 let PhysicalKey::Code(code) = event.physical_key else { return };
                 if let Some(menu) = self.menu.as_mut().filter(|_| code != KeyCode::F11) {
                     if event.state == ElementState::Pressed {
                         let act = menu.key(code, event.repeat, &mut self.settings);
                         self.act(act);
+                    }
+                    return;
+                }
+                if self.sheet.is_some() && ![KeyCode::F11, KeyCode::ShiftLeft].contains(&code) {
+                    if event.state == ElementState::Pressed {
+                        let fast = self.held.contains(&KeyCode::ShiftLeft);
+                        let act = self.sheet.as_mut().unwrap().key(code, event.repeat, fast);
+                        self.travel(act);
                     }
                     return;
                 }

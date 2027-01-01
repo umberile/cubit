@@ -68,7 +68,7 @@ fn city(style: Style, place: DVec3) -> Vec<(ChunkId, ChunkGeometry)> {
     let ids = wanted(place);
     let share = ids.len().div_ceil(4).max(1);
     std::thread::scope(|s| {
-        let parts: Vec<_> = ids.chunks(share).map(|c| s.spawn(move || c.iter().map(|id| (*id, generate(style, *id))).collect::<Vec<_>>())).collect();
+        let parts: Vec<_> = ids.chunks(share).map(|c| s.spawn(move || c.iter().map(|id| (*id, generate(style, *id, &Default::default()))).collect::<Vec<_>>())).collect();
         parts.into_iter().flat_map(|p| p.join().unwrap()).collect()
     })
 }

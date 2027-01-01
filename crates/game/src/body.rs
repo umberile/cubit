@@ -233,7 +233,8 @@ impl Body {
             let short = self.feet;
             self.feet = before + DVec3::Y * STEP as f64;
             if solids.touch(&self.capsule()).is_none() {
-                self.feet += level.as_dvec3().normalize() * (level.length().max(0.04)) as f64;
+                // Far enough that the edge is underfoot, however slowly you walk.
+                self.feet += level.as_dvec3().normalize() * level.length().max(0.1) as f64;
                 let clear = solids.touch(&self.capsule()).is_none();
                 if clear && self.settle(solids, STEP + 0.02) {
                     return true;
@@ -483,6 +484,62 @@ mod tests {
                         assert_eq!(solids.leaks, 0, "{g} {part} {height}: out at {}", b.feet);
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn every_cage_can_be_reached_and_left() {
+        use cubit_world::{rng::Rng, stops::*};
+        let mut solids = Solids::new(Style::Refined, Default::default());
+        let mut luck = Rng::at(glam::IVec3::ZERO, 30);
+        let gate = Stop { side: 2, level: 0, hall: -33, g: 1 };
+        for stop in [gate, Stop { level: -1, hall: 46, g: 128, ..gate }].into_iter().chain((0..30).map(|_| Stop::any(&mut luck))) {
+            let (foot, land) = (stop_foot(stop).unwrap(), stop.landing(Style::Refined).unwrap());
+            let mut b = Body::standing(land);
+            let mut go = |b: &mut Body, way: Vec3, seconds: u32| {
+                for _ in 0..seconds * 60 {
+                    assert!(b.step(&mut solids, &walk(way), DT).is_none_or(|hard| hard < 4.0), "{stop:?}: fell to {}", b.feet);
+                }
+                assert_eq!(solids.leaks, 0, "{stop:?}: out at {}", b.feet);
+            };
+            go(&mut b, Vec3::ZERO, 1);
+            assert!(b.stance == Stance::Ground && (b.feet.y - foot.y).abs() < 0.1, "{stop:?}: stands at {}", b.feet);
+            // In through the door, and out again.
+            go(&mut b, Vec3::NEG_Z, 3);
+            let inside = b.feet - foot;
+            assert!(inside.with_y(0.0).length() < 1.4 && inside.y > 0.2, "{stop:?}: {inside} is not in the cage");
+            go(&mut b, Vec3::Z, 9);
+            assert!(b.feet.z - foot.z > 22.0, "{stop:?}: only got to {}", b.feet - foot);
+            // And back up the steps, where there are any.
+            go(&mut b, Vec3::NEG_Z, 8);
+            assert!(stop_near(b.feet) == Some(stop) && (b.feet.y - foot.y).abs() < 0.5, "{stop:?}: came back to {}", b.feet - foot);
+            for way in [Vec3::X, Vec3::NEG_X] {
+                let mut b = Body::standing(land);
+                go(&mut b, way, 8);
+                assert!((b.feet.x - land.x).abs() > 20.0, "{stop:?}: only got to {}", b.feet - land);
+            }
+        }
+    }
+
+    #[test]
+    fn cages_stand_on_the_ground_in_every_style() {
+        use cubit_world::stops::*;
+        let gate = Stop { side: 2, level: 0, hall: -33, g: 1 };
+        for style in Style::ALL {
+            let mut solids = Solids::new(style, Default::default());
+            for stop in [gate, Stop { level: 7, hall: 4, g: 200, ..gate }, Stop { level: -3, hall: 46, g: 128, ..gate }] {
+                let mut b = Body::standing(stop.landing(style).unwrap());
+                for _ in 0..60 {
+                    b.step(&mut solids, &Wish::default(), DT);
+                }
+                let fell = stop.landing(style).unwrap().y - b.feet.y;
+                assert!(b.stance == Stance::Ground && (-0.2..0.25).contains(&fell), "{style:?} {stop:?}: fell {fell} m");
+                for _ in 0..180 {
+                    b.step(&mut solids, &walk(Vec3::NEG_Z), DT);
+                }
+                let inside = b.feet - stop_foot(stop).unwrap();
+                assert!(inside.with_y(0.0).length() < 1.4, "{style:?} {stop:?}: {inside} is not in the cage");
             }
         }
     }

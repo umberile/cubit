@@ -9,6 +9,7 @@ pub mod edits;
 pub mod measure;
 pub mod piece;
 pub mod rng;
+pub mod stops;
 pub mod stream;
 pub mod styles;
 

@@ -7,6 +7,7 @@ use crate::piece::Piece;
 use glam::{IVec3, Vec3};
 
 mod basilica;
+mod cage;
 mod engraving;
 mod lattice;
 mod monolith;

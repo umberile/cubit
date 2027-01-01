@@ -12,6 +12,9 @@ use crate::city::{self, Spot};
 use crate::measure::CELL;
 use crate::piece::{Piece, Shape};
 use crate::rng::Rng;
+use crate::stops::stop_in;
+use crate::styles::cage::{self, Kit};
+use crate::styles::Style;
 use glam::{IVec3, Quat, Vec3};
 use Material::*;
 
@@ -86,9 +89,11 @@ pub fn build_cell(spot: &Spot, tier: u8, base: Vec3, out: &mut Vec<Piece>) {
             lower_wall(f, cell, tier);
         }
     });
-    for_floors(spot, tier, base, out, |f, ceiling| floor(f, cell, ceiling, tier));
+    for_floors(spot, tier, base, out, |f, ceiling| floor(f, cell, ceiling, stop_in(spot).is_some(), tier));
     if !city::is_outside(cell) {
         nave(&mut free_frame(spot, tier, base, out), cell, tier);
+        let kit = Kit { style: Style::Lattice, iron: Needle as u8, timber: Cleavage as u8, stone: Cleavage as u8, chain: None, wheel: None };
+        cage::build(spot, tier, base, out, &kit, 0);
     }
 }
 
@@ -607,14 +612,14 @@ fn terrain(x: f32, y: f32) -> f32 {
     low + (high - low) * ty
 }
 
-fn floor(f: &mut Frame, cell: IVec3, ceiling: bool, tier: u8) {
+fn floor(f: &mut Frame, cell: IVec3, ceiling: bool, clear: bool, tier: u8) {
     let m = if cell.y >= 0 { Cleavage } else { Jasper };
     match tier {
         0 => {
             // High enough to cover the ends of the crystals in the walls below; but in the gate, low
             // enough to leave the street on top.
             split_face(f, m, if city::inward(cell) == 0 { -12.0 } else { 9.0 }, 8.0);
-            if ceiling || city::inward(cell) == 0 {
+            if ceiling || clear || city::inward(cell) == 0 {
                 return;
             }
             let m = if cell.y >= 0 { Quartz } else { Jasper };
@@ -625,7 +630,7 @@ fn floor(f: &mut Frame, cell: IVec3, ceiling: bool, tier: u8) {
                 f.put_rot(SPIRE, m, at, [r, len / 2.0, r], OUTWARD);
             }
         }
-        1 if cell.y < 0 => {
+        1 if cell.y < 0 && !clear => {
             for _ in 0..10 {
                 let r = f.rng.range(2.0, 7.0);
                 let foot = Vec3::new(f.rng.range(-H, H), f.rng.range(-H, H), 2.0);

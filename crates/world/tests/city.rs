@@ -23,7 +23,7 @@ fn fingerprint(style: Style, ids: &[ChunkId]) -> u64 {
 fn the_city_has_not_changed() {
     let near: Vec<_> = wanted(SPAWN).into_iter().take(400).collect();
     let got = fingerprint(Style::Basilica, &near);
-    assert_eq!(got, 0x7133_0f2a_5c71_4e45, "the city is now {got:#018x}");
+    assert_eq!(got, 0xa152_bdcb_3fed_2fd7, "the city is now {got:#018x}");
 }
 
 #[test]
