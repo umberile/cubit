@@ -187,6 +187,72 @@ impl Synth {
                     self.ring(ROOT * 2.0 * ratio * 1.0015, loud * 0.6, 2.2, 0.4, at);
                 }
             }
+            Cue::Smash => {
+                let at = Place { pan: 0.0, far: 0.4, after: 0.0 };
+                self.ring(71.0, 0.6, 0.16, 0.001, at);
+                self.burst(640.0, 0.8, 0.9, 0.05, 0.001, at);
+                // The pieces come down one by one.
+                for i in 0..14 {
+                    let after = 0.12 + 0.9 * self.dice.roll() * self.dice.roll() + 0.02 * i as f32;
+                    let at = Place { pan: self.dice.range(-0.7, 0.7), far: 0.5, after };
+                    let pitch = self.dice.range(300.0, 1900.0);
+                    self.burst(pitch, 1.5, 0.30 * (1.3 - after).max(0.15), 0.018, 0.001, at);
+                }
+            }
+            Cue::Chain => {
+                for i in 0..26 {
+                    let after = i as f32 * 0.062 + self.dice.range(0.0, 0.02);
+                    let at = Place { pan: 0.15 * (i % 2) as f32 - 0.07, far: 0.45, after };
+                    let pitch = self.dice.range(0.92, 1.08);
+                    self.ring(1180.0 * pitch, 0.050, 0.07, 0.0005, at);
+                    self.ring(2710.0 * pitch, 0.026, 0.04, 0.0005, at);
+                    self.burst(1500.0 * pitch, 1.2, 0.10, 0.012, 0.0005, at);
+                }
+                let end = Place { pan: 0.0, far: 0.5, after: 1.68 };
+                self.ring(58.0, 0.7, 0.3, 0.002, end);
+                self.burst(420.0, 0.8, 0.6, 0.05, 0.001, end);
+            }
+            Cue::Stones => {
+                for i in 0..4 {
+                    let at = Place { pan: self.dice.range(-0.3, 0.3), far: 0.35, after: i as f32 * 0.27 };
+                    let pitch = self.dice.range(0.9, 1.1);
+                    self.burst(1300.0 * pitch, 0.7, 0.09, 0.10, 0.05, at);
+                    let down = Place { after: at.after + 0.15, ..at };
+                    self.ring(104.0 * pitch, 0.35, 0.06, 0.001, down);
+                    self.burst(560.0 * pitch, 1.1, 0.35, 0.02, 0.001, down);
+                }
+            }
+            Cue::Cage => {
+                let at = Place { pan: 0.0, far: 0.3, after: 0.0 };
+                // The door, and then the chain takes the weight.
+                self.ring(640.0, 0.14, 0.5, 0.001, at);
+                self.ring(1013.0, 0.09, 0.35, 0.001, at);
+                self.burst(1800.0, 1.0, 0.4, 0.015, 0.0005, at);
+                for i in 0..12 {
+                    let at = Place { far: 0.3 + 0.04 * i as f32, after: 0.55 + i as f32 * 0.14, ..at };
+                    let pitch = self.dice.range(0.95, 1.05);
+                    self.ring(470.0 * pitch, 0.07, 0.10, 0.001, at);
+                    self.burst(1250.0 * pitch, 1.2, 0.12, 0.014, 0.0005, at);
+                }
+            }
+            Cue::Dark => {
+                // Great switches, further and further away, and a tone that runs down.
+                for i in 0..8 {
+                    let at = Place { pan: if i % 2 == 0 { -0.4 } else { 0.4 }, far: 0.55 + 0.05 * i as f32, after: 0.3 + i as f32 * (0.55 + 0.06 * i as f32) };
+                    let loud = 1.0 - 0.09 * i as f32;
+                    self.ring(49.0, 0.55 * loud, 0.5, 0.002, at);
+                    self.ring(98.0, 0.22 * loud, 0.25, 0.002, at);
+                    self.burst(340.0, 0.9, 0.40 * loud, 0.05, 0.001, at);
+                }
+            }
+            Cue::Orb => {
+                // The lowest notes of the chord, each let go a little lower than it was.
+                for (i, pitch) in [110.0, 103.8, 82.5, 77.0, 55.0, 41.2].into_iter().enumerate() {
+                    let at = Place { pan: (i as f32 * 1.9).sin() * 0.5, far: 0.75, after: i as f32 * 0.8 };
+                    self.ring(pitch, 0.34, 2.0, 0.25, at);
+                    self.ring(pitch * 1.006, 0.22, 1.8, 0.3, at);
+                }
+            }
         }
     }
 
@@ -458,7 +524,7 @@ mod tests {
         let mut s = Synth::new(RATE);
         s.set(Scene { depth: 1.0, effort: 1.0, speed: 55.0, ..Scene::default() });
         for i in 0..200 {
-            s.cue([Cue::Step(8.5), Cue::Hand, Cue::Land(20.0), Cue::Break, Cue::Wake, Cue::Mend][i % 6]);
+            s.cue([Cue::Step(8.5), Cue::Hand, Cue::Land(20.0), Cue::Break, Cue::Wake, Cue::Mend, Cue::Smash, Cue::Chain, Cue::Stones, Cue::Cage, Cue::Dark, Cue::Orb][i % 12]);
             assert!(hear(&mut s, 0.02).iter().flatten().all(|v| v.is_finite() && v.abs() < 1.0));
         }
         // And it all fades away again.

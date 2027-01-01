@@ -17,6 +17,7 @@ float thickness(float x, float y) {
     float above = mix(0.06, 1.0, smoothstep(700.0, 2800.0, x)) + 0.12 * exp(-x * x / 90000.0);
     return mix(3.0, above, smoothstep(-160.0, 0.0, y));
 }
+float lightAt(float x) { return 1.0; }
 #include "monolith/march.glsl"
 
 // A filmic curve with a long black toe.

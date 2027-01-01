@@ -54,6 +54,9 @@ layout(buffer_reference, scalar, buffer_reference_align = 16) readonly buffer Fr
     vec3 phase;                    // like inward, height and across, but small anywhere: for patterns
     Batches batches;
     Places visible;                // where the pieces are that are left of each batch
+    vec4 districts[24];            // light, disorder, what is left in the orb, work: see `Near` in power.rs
+    float firstDistrict;           // the number of the first one
+    float worn;                    // 1 if any of them is not as it was made
 };
 
 #ifndef OWN_PUSH
@@ -101,7 +104,7 @@ float fbm(vec3 p, float footprint) {
     return n;
 }
 
-// How much power reaches a height. A stand-in until the district simulation exists (roadmap M4).
+// How much power reaches a height. What a district gets is in district.glsl.
 float powerAt(float height) { return smoothstep(-110.0, 4.0, height); }
 
 // 1 inside the city, falling to 0 through the thickness of the gate.

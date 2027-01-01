@@ -56,4 +56,16 @@ pub enum Cue {
     Wake,
     /// Gold runs into a wound.
     Mend,
+    /// Stone breaks.
+    Smash,
+    /// Something heavy runs on a chain.
+    Chain,
+    /// Stones are put on top of each other.
+    Stones,
+    /// The cage is pulled up.
+    Cage,
+    /// A district goes out, one light after the other.
+    Dark,
+    /// An orb is empty.
+    Orb,
 }

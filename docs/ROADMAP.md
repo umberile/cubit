@@ -49,12 +49,15 @@ One scene and seven 3D styles you can switch between while standing in it: Basil
 
 ## M4: Power and entropy
 
-- Districts with power, disorder and a shared reserve that only falls
-- Light, material and sound all follow a district's state
-- An orb goes dark when its share of the reserve is spent
-- You add disorder just by being there
-- Far districts simulated in groups
-- Sounds for the cage, and for what you change
+- [x] Districts with disorder, and a reserve that only falls
+- [x] Light, material and sound all follow a district's state. In the other styles only the sound does
+- [x] An orb goes dark when its share of the reserve is spent
+- [x] You add disorder just by being there, and more when you run, bleed or break things
+- [x] The whole city simulated exactly, because perfect districts cost nothing
+- [x] Sounds for the cage, and for what you change
+- [ ] Tune how long it takes, after people have played it
+
+Moved on: feeding a district from the reserve, and lighting a dark one again. They need something to do them with (M6).
 
 **Done when** you can kill a district by living in it, and see it happen.
 

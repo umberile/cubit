@@ -10,6 +10,7 @@ use crate::solid::Hindrance;
 use cubit_render::{Align, Face, Page, INK, PAPER};
 use cubit_sound::Cue;
 use cubit_world::edits::Verb;
+use cubit_world::power::{self, News, Near, Power, LIVING};
 use cubit_world::stops::{ground, stop_foot, stop_near};
 use cubit_world::{Change, Edits, Kind, PartId, Style};
 use glam::{DVec3, IVec3};
@@ -27,6 +28,8 @@ const STAYS: Duration = Duration::from_secs(6);
 
 pub struct Changes {
     pub edits: Arc<Edits>,
+    /// Who pays for the light.
+    pub power: Power,
     keeper: Keeper,
     /// The right mouse button is held.
     pub aiming: bool,
@@ -70,6 +73,7 @@ impl Changes {
         }
         Changes {
             edits: Arc::new(now.edits.clone()),
+            power: now.power.clone(),
             keeper,
             aiming: false,
             target: None,
@@ -79,6 +83,47 @@ impl Changes {
             kept: (None, Instant::now()),
             told: false,
         }
+    }
+
+    /// Time goes by, and you are somewhere in it. Returns what there is to hear.
+    pub fn live(&mut self, player: &Player, flying: bool, dt: f64) -> Vec<Cue> {
+        let here = (!flying && player.journey.is_none()).then(|| (player.body.feet, LIVING * leak(player)));
+        self.power.pass(dt, here);
+        self.tell(player)
+    }
+
+    /// The same for a ride in a cage: time passes while you sleep, and the cage has to be paid for.
+    pub fn ride(&mut self, player: &Player, km: f64) -> Vec<Cue> {
+        self.power.charge(player.body.feet, power::RIDE);
+        self.power.sleep((km * 15.0).clamp(60.0, 3600.0));
+        self.tell(player)
+    }
+
+    fn tell(&mut self, player: &Player) -> Vec<Cue> {
+        let here = power::District::at(player.body.feet).map(|(d, _)| (d.side, d.hall, d.storey, d.number));
+        let mut cues = Vec::new();
+        for news in self.power.news() {
+            let (where_, near, text, cue) = match news {
+                News::Lost(d) => ((d.side, d.hall, d.storey), d.number, "district", Cue::Dark),
+                News::Dark(o) => ((o.side, o.hall, o.storey), o.reach * 6 + 1, "orb", Cue::Orb),
+            };
+            log::line(&format!("{text} dark: hall {},{},{}, {} stadia inside", where_.0, where_.1, where_.2, near * power::LENGTH));
+            // Further away than that, nobody hears it.
+            if here.is_some_and(|(a, b, c, n)| (a, b, c) == where_ && (n - near).abs() < 8) && !cues.contains(&cue) {
+                cues.push(cue);
+            }
+        }
+        cues
+    }
+
+    /// The state of a place, for the title of the window and the log. In the game itself there is no number.
+    pub fn mood(&self, place: DVec3) -> String {
+        self.power.mood(place).map_or(String::new(), |(m, left)| format!(", {}, orb {:.0}%", m.name(), left * 100.0))
+    }
+
+    /// The districts around a place, for eyes and ears.
+    pub fn near(&self, place: DVec3) -> Near {
+        self.power.near(place)
     }
 
     fn say(&mut self, text: &str) {
@@ -140,7 +185,7 @@ impl Changes {
             (Some(a), Some(b)) => a.distance(b) > 1.0,
             (now, _) => now.is_some(),
         };
-        if (moved || self.keeper.has_failed()) && self.kept.1.elapsed() > EVERY {
+        if (moved || !self.power.is_untouched() || self.keeper.has_failed()) && self.kept.1.elapsed() > EVERY {
             self.keep(player);
         }
         // Once it works again, the next time it does not is worth saying.
@@ -157,6 +202,7 @@ impl Changes {
         self.now.wounds = Some([player.wounds.gold(), player.wounds.black()]);
         self.now.home = player.home.and_then(stop_foot);
         self.now.edits = (*self.edits).clone();
+        self.now.power = self.power.clone();
         self.keeper.put(&self.now);
         self.kept = (self.now.feet, Instant::now());
     }
@@ -185,10 +231,17 @@ impl Changes {
             Some(Hindrance::Between) => self.say("You are in the way."),
             None => {
                 log::line(&format!("changed: {} {} at {}", kind.name(), to.map_or("rebuilt", Change::name), id.cell));
+                self.power.disturb(player.body.feet, upset(kind, self.edits.get(id), to));
                 self.edits = Arc::new(edits);
                 player.solids.change(&self.edits, &[id.cell]);
                 self.keep(player);
-                return Some((id.cell, if matches!(verb, Verb::Break | Verb::LetDown) { Cue::Land(9.0) } else { Cue::Hand }));
+                let cue = match verb {
+                    Verb::Break => Cue::Smash,
+                    Verb::LetDown => Cue::Chain,
+                    Verb::Rebuild if kind == Kind::Drawbridge => Cue::Chain,
+                    Verb::Seal | Verb::Rebuild => Cue::Stones,
+                };
+                return Some((id.cell, cue));
             }
         }
         None
@@ -208,6 +261,7 @@ impl Changes {
         let mut edits = (*self.edits).clone();
         edits.clear();
         self.edits = Arc::new(edits);
+        self.power = Power::default();
         *camera = Camera { speed: camera.speed, ..Camera::at_view(0) };
         *player = Player::at(camera, player.solids.style, self.edits.clone());
         self.now = Save::default();
@@ -259,6 +313,40 @@ impl Changes {
         page.text([middle, low - 51.0 * u], name, Face::Capitals, 27.0 * u, Align::Middle, INK);
         page.text([middle, low - 18.0 * u], &rest, Face::Italic, 25.0 * u, Align::Middle, INK);
     }
+}
+
+/// How much disorder a body makes, compared with one that walks. Gold makes you more like them.
+fn leak(player: &Player) -> f64 {
+    let pace = player.body.velocity.length();
+    let does = match player.body.stance {
+        Stance::Climbing => 1.3,
+        _ if pace > 5.0 => 1.6,
+        _ if pace > 0.5 => 1.0,
+        // Even when you stand still you are warm.
+        _ => 0.5,
+    };
+    let (gold, open) = (player.wounds.gold() as f64, player.wounds.black() as f64);
+    // Under the street nobody looks so closely.
+    let below = if cubit_world::city::shade(player.body.feet).height < -20.0 { 0.4 } else { 1.0 };
+    does * (1.0 + 0.15 * open) * (1.0 - 0.08 * gold) * below
+}
+
+/// What a thing in this state adds to the disorder of its district.
+fn unrest(kind: Kind, state: Option<Change>) -> f64 {
+    match (kind, state) {
+        (_, None) => 0.0,
+        // That is what it is for.
+        (_, Some(Change::Lowered)) => 0.02,
+        (Kind::Statue, _) => 0.06,
+        (Kind::Drawbridge, _) => 0.10,
+        (Kind::Gatehouse, _) => 0.08,
+    }
+}
+
+/// What changing it does, all at once. Putting it right takes back only half of what was done.
+fn upset(kind: Kind, from: Option<Change>, to: Option<Change>) -> f64 {
+    let more = unrest(kind, to) - unrest(kind, from);
+    if more < 0.0 { more * 0.5 } else { more }
 }
 
 /// What it is, and what can be done.
@@ -505,6 +593,59 @@ mod tests {
             }
             let stopped = p.body.feet.z < 292.0;
             assert_eq!(stopped, style.is_whole(), "{style:?} {}", p.body.feet.z);
+        }
+    }
+
+    #[test]
+    fn a_body_that_stays_kills_its_district_and_gold_makes_it_cleaner() {
+        let f = folder("living");
+        let mut c = Changes::open(Some(&f));
+        let (mut p, mut camera) = standing(0.0, 0.0, c.edits.clone());
+        let minutes = |p: &mut Player, c: &mut Changes, most: f64| {
+            let mut heard = Vec::new();
+            for second in 0..(most * 60.0) as u32 {
+                // Back and forth.
+                let way = if second / 20 % 2 == 0 { Vec3::X } else { Vec3::NEG_X };
+                for _ in 0..4 {
+                    p.step(&Wish { walk: way, ..Wish::default() }, DT);
+                }
+                heard.extend(c.live(p, false, 1.0));
+                if heard.contains(&Cue::Dark) {
+                    return Some(second as f64 / 60.0);
+                }
+            }
+            None
+        };
+        let dirty = minutes(&mut p, &mut c, 30.0).expect("it was never lost");
+        assert!((9.0..16.0).contains(&dirty), "{dirty} minutes");
+        for _ in 0..5 {
+            p.wounds.open();
+            p.wounds.mend();
+        }
+        let mut fresh = Changes::open(None);
+        let clean = minutes(&mut p, &mut fresh, 60.0).unwrap_or(60.0);
+        assert!(clean > dirty * 1.5, "{dirty} minutes, and with gold {clean}");
+        // It is still dark tomorrow.
+        c.keep(&p);
+        drop(c);
+        let mut c = Changes::open(Some(&f));
+        assert!(c.mood(p.body.feet).starts_with(", dark"), "{}", c.mood(p.body.feet));
+        assert!(c.near(p.body.feet).worn);
+        c.begin_again(&mut p, &mut camera).unwrap();
+        assert!(c.power.is_untouched() && !c.near(p.body.feet).worn);
+    }
+
+    #[test]
+    fn nothing_that_can_be_done_over_and_over_makes_a_district_better() {
+        for kind in Kind::ALL {
+            let mut states = vec![None];
+            states.extend(Change::ALL.into_iter().filter(|c| kind.allows(*c)).map(Some));
+            for from in &states {
+                for to in &states {
+                    let both = upset(kind, *from, *to) + upset(kind, *to, *from);
+                    assert!(from == to || both > 0.0 || unrest(kind, *from) == unrest(kind, *to), "{kind:?} {from:?} {to:?}");
+                }
+            }
         }
     }
 

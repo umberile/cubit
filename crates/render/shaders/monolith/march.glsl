@@ -1,4 +1,5 @@
-// Light in the air. Include after shadow.glsl, the textures of an air pass and a `thickness`.
+// Light in the air. Include after shadow.glsl, the textures of an air pass, a `thickness` and a `lightAt`,
+// which says how much of the light there is at all, that many metres inward.
 
 // Ambient occlusion and bounced light, averaged over one period of their noise without crossing
 // edges.
@@ -52,7 +53,7 @@ vec2 march(vec3 dir, float dist) {
         float t = mix(last, next, jitter);
         float density = DENSITY * thickness(F.inward - dir.x * t, F.height + dir.y * t);
         float keep = exp(-density * (next - last));
-        lit += through * (1.0 - keep) * sunlitAir(dir * t);
+        lit += through * (1.0 - keep) * sunlitAir(dir * t) * lightAt(F.inward - dir.x * t);
         through *= keep;
         last = next;
     }

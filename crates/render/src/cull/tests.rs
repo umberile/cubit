@@ -56,6 +56,7 @@ fn view(style: Style, position: DVec3, forward: Vec3) -> View {
         velocity: Vec3::ZERO,
         hands: None,
         closed: 0.0,
+        districts: Default::default(),
     }
 }
 

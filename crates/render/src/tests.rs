@@ -39,6 +39,7 @@ fn draw(r: &mut Renderer) {
         velocity: Default::default(),
         hands: None,
         closed: 0.0,
+        districts: Default::default(),
     };
     r.render(&view, &Page::default()).unwrap();
 }

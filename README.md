@@ -6,7 +6,11 @@ It runs on its own engine, written in Rust and Vulkan for this game alone.
 
 ![The street with an orb hanging over it, the gate with the dark outside, the prison under the street, and the orb that was left outside](docs/images/city.jpg)
 
-**Status: very early.** You can go anywhere in the city, by foot, by falling, or asleep in an iron cage. You can break statues, let down drawbridges and wall up gatehouses, and find all of it as you left it when you come back. The city is bare stone in one hard light, with arch behind arch, and gold and crimson only where they mean something. That is style 7, and the game starts there. The styles that came before it are on keys 1 to 6. There is no reason to do any of it yet.
+**Status: very early.** You can go anywhere in the city, by foot, by falling, or asleep in an iron cage. You can break statues, let down drawbridges and wall up gatehouses, and find all of it as you left it when you come back. The city is bare stone in one hard light, with arch behind arch, and gold and crimson only where they mean something. That is style 7, and the game starts there. The styles that came before it are on keys 1 to 6. There is no reason to do any of it yet, but there is a price: **wherever you stay falls apart.**
+
+![The same street four times: as it was made, strained with thin crimson cracks, failing with half of its lights out, and dark](docs/images/power.jpg)
+
+The city mends what you disturb, and pays for it from the orbs that hang in its halls. Stay in one place for a quarter of an hour and it goes dark for good. What an orb has spent never comes back.
 
 ![The same drawbridge twice: drawn up at the edge of the street, and let down, with a walled-up gatehouse behind it](docs/images/changes.jpg)
 
@@ -58,11 +62,11 @@ If you fall out of the city, you wake at the last cage you used.
 
 In the menu, use the mouse, or the arrow keys and Enter. Your choices are kept in `settings.txt` next to the program. Delete it to start over. If the game runs slowly, lower the resolution first.
 
-The style, frame rate, GPU time and position are in the title bar. A new style takes a moment to load, and the old one stays until it is ready. If it has a wall or nothing at all where you stand, you wake at your last cage.
+The style, frame rate, GPU time, position, the state of the district and what is left in its orb are in the title bar. A new style takes a moment to load, and the old one stays until it is ready. If it has a wall or nothing at all where you stand, you wake at your last cage.
 
 ## Your save
 
-What you changed, where you stand and your wounds are kept in `city.txt` next to the program, on their own. When you get a new version, copy `city.txt` and `settings.txt` into its folder and go on.
+What you changed, where you stand, your wounds and how the city's districts and orbs are doing are kept in `city.txt` next to the program, on their own. When you get a new version, copy `city.txt` and `settings.txt` into its folder and go on.
 
 *Begin again* in the menu puts the city back as it was made. The old save is kept as `city-copy-1.txt`, and the same happens to a save that was damaged or that comes from an older city. The program never deletes those copies. To return to one, close the game and rename it to `city.txt`.
 

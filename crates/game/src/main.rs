@@ -195,9 +195,9 @@ fn run() -> Result<(), String> {
                 let [yaw, pitch] = city.look.map(f32::to_radians);
                 camera = camera::Camera { position: feet + glam::DVec3::Y * body::EYE, yaw, pitch, ..camera };
             }
-            let edits = std::sync::Arc::new(city.edits);
+            let (edits, power) = (std::sync::Arc::new(city.edits), city.power);
             let hands = hands.map(|d| hands::Wounds::with(gold, wounds).on(hands::Motion::new(d).poses(0.0, 0.0, d)));
-            shot::take(shot::Shot { path: &path, size: size.unwrap_or((1920, 1080)), camera, style, edits, lamp, turning, hands, menu, hiding, settings })
+            shot::take(shot::Shot { path: &path, size: size.unwrap_or((1920, 1080)), camera, style, edits, power, lamp, turning, hands, menu, hiding, settings })
         }
         None if city.is_some() => Err("--city goes with --shot. The game itself reads city.txt beside the program.".into()),
         None => {

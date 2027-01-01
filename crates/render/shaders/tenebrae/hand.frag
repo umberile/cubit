@@ -3,6 +3,7 @@
 #include "shadow.glsl"
 #include "tenebrae/light.glsl"
 #include "seams.glsl"
+#include "district.glsl"
 
 // Your hands, in the same light as the stone. Warmer than it, which is how you know they are alive. A
 // wound is black, and what an angel has closed is gold.
@@ -22,7 +23,8 @@ void main() {
     bool cloth = (inKind & 1u) != 0u;
     vec3 N = normalize(inNormal), V = -normalize(inPos);
     float pixel = max(length(dFdx(inRest)), length(dFdy(inRest)));
-    float powered = powerAt(F.height), inside = smoothstep(2.0, 120.0, F.inward);
+    float lit = litAt(F.inward), inside = smoothstep(2.0, 120.0, F.inward);
+    float powered = min(powerAt(F.height), lit);
 
     vec3 albedo = cloth ? vec3(0.085, 0.080, 0.078) : vec3(0.50, 0.375, 0.295);
     float blotch = fbm(inRest * 90.0, pixel * 90.0);
@@ -59,11 +61,11 @@ void main() {
 
     // ---- Light ----
     float ndl = dot(N, F.sun);
-    float sun = smoothstep(0.0, 0.15, ndl) * sunlit(inPos / HAND_SCALE, N) * inside;
+    float sun = smoothstep(0.0, 0.15, ndl) * sunlit(inPos / HAND_SCALE, N) * inside * lit;
     // Light goes a little way into skin, and comes out red.
     vec3 wrap = cloth ? vec3(max(ndl, 0.0)) : mix(vec3(max(ndl, 0.0)), vec3(sat(ndl * 0.75 + 0.25)) * vec3(1.15, 0.95, 0.88), 0.5);
     float folds = mix(0.25, 1.0, smoothstep(0.1, 1.0, inOpen));
-    vec3 light = SUN_COLOR * wrap * sun * 0.75 + fillOn(N, powered, inside, F.height) * 0.50 * folds;
+    vec3 light = SUN_COLOR * wrap * sun * 0.75 + fillOn(N, powerAt(F.height), inside, F.height, lit) * 0.50 * folds;
     // The lamp hangs below them, and comes back from whatever it falls on.
     light += F.lamp * LAMP * 0.15 * (0.25 + 0.75 * sat(dot(N, normalize(V - 0.55 * F.up - 0.45 * F.right)))) * folds;
     vec3 color = albedo * light;

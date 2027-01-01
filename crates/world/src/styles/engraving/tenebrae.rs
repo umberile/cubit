@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::city::{BAY, LOWER_VAULT, ROOF, UPPER_VAULT};
+use crate::power;
 
 /// Half an arch: one and a half cells. Cut from a square, it is exactly round.
 const SPAN: f32 = 1.5 * CELL;
@@ -247,13 +248,10 @@ fn has_pair(g: i32) -> bool {
     g == 1 || g.rem_euclid(12) == 5
 }
 
-/// Whether an orb hangs in this part of a hall, held by nothing. They are what the city has left to
-/// spend: the line of light around each is its share of the reserve. There is one behind every gate,
-/// and after that they are few.
+/// Whether one of the orbs that pay for the city hangs in this part of a hall.
 fn has_orb(spot: &Spot) -> bool {
-    let g = city::inward(spot.cell);
-    let reach = Rng::at(spot.cell.with_z(0).with_y(spot.storey * 128 + spot.hall), 61).below(4);
-    g.rem_euclid(city::REACH) == 10 && !matches!(spot.part, Part::Deep(_)) && (reach == 0 || g == 10)
+    let at = city::Address { side: spot.side, hall: spot.hall, storey: spot.storey };
+    !matches!(spot.part, Part::Deep(_)) && power::has_orb(at, city::inward(spot.cell))
 }
 
 fn nave(f: &mut Frame, spot: &Spot, tier: u8) {

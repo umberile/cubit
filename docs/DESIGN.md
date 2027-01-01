@@ -59,7 +59,9 @@ The city is too large to cross on foot: at a run, from a gate to the centre take
 - **The last cage you used is home.** Whoever falls out of the city wakes up there.
 - Only places that exist can be chosen. The sheet says in plain words where that is, and how far.
 
-*The case against:* going anywhere at once makes a vast place small. From M4 on, a cage should need power, and someone should notice that it moved.
+A ride is paid for by the orb over the hall you leave, and the city goes on while you sleep: a minute for a short way, up to an hour for a long one.
+
+*The case against:* going anywhere at once makes a vast place small. Someone should also notice that a cage moved (M5).
 
 ### Three layers · Proposed
 
@@ -98,27 +100,40 @@ The first release should fully build **one** foundation (jasper) and hint at the
 4. **Choose.** Clean up after yourself, let a district fail, or feed it from the reserve.
 5. **Get out before you are corrected.**
 
-### Power and entropy · Proposed
+### Power and entropy · Built
 
-Every district (8 × 8 × 8 cells, about 1.5 km across) holds two numbers:
+A **district** is a stretch of one hall, eight cells or about 1.5 km long. Each has its **disorder**: how far it has slipped from perfect, from 0 to 1.
 
-- **Power**: how much it receives.
-- **Disorder**: how far it has slipped from perfect.
+The city pushes disorder back down, and every bit of that is paid for by the nearest **orb** in the same hall. What an orb has spent never comes back, so the **reserve** is exactly what all orbs still hold, and it only falls.
 
-Disorder always rises. Power pushes it back down, and the price comes out of the **reserve**, a single number for the whole city that never goes up. Disorder also seeps into neighbouring districts, so a failure spreads unless somebody pays to stop it.
+- **Living somewhere makes disorder faster than the city can mend it.** Walk about in a perfect district for a quarter of an hour and it is lost.
+- **Go away in time and it heals.** In twenty minutes it looks untouched. The orb stays poorer.
+- **At full disorder it goes dark for good**, one light after the other. Nothing in the game lights it again yet.
+- **A dark district leaks into the two beside it.** As long as an orb pays, they hold, and it costs a little for ever. So every loss is also a debt.
+- **An orb that is empty pays for nobody.** Ten minutes later everything it paid for is dark, and the next orb has to hold the line.
+
+The numbers are at the top of `power.rs`. They are guesses until people have played with them.
+
+*The case against:* a quarter of an hour may be too generous to be felt in one sitting, or a punishment for anyone who likes to stand and look. Standing still counts half for that reason.
 
 | State | What you see | What it means |
 |---|---|---|
 | Kept | White, silent, symmetrical | No shelter, no food, every trace shows |
-| Strained | Hairline cracks, a hum, a light that takes a moment | Doors hesitate and angels hurry |
-| Failing | Colour appears: rust, damp, moss | Things to eat, places to hide, things that fall |
-| Dark | Jasper, cable, your lamp | No angels, and no help |
+| Strained | Hairline cracks with a little crimson in them, a chord that is slightly out of tune | Doors hesitate and angels hurry |
+| Failing | Stains, wide cracks that burn, lights that go out one by one | Things to eat, places to hide, things that fall |
+| Dark | Black cracks, and your lamp. Light only from next door | No angels, and no help |
+
+The middle column is built, in style 7. The right one comes with M5 and M6.
 
 The important consequence is that **decay is where life is**. A perfect district has nothing in it for you.
 
-There are about 3.4 billion districts, so they cannot all be simulated one by one. Districts near the player run in full. The rest are grouped into ever larger blocks that only track totals. The reserve is always exact.
+There are about 22 million districts, and nearly all of them are perfect. Perfect costs nothing and needs no memory. Only those that something happened to are simulated, near or far, so nothing has to be estimated and the reserve is always exact.
 
-### You are a leak · Proposed
+*Still to do:* feeding a district from the reserve on purpose, and lighting a dark one again. Both are decisions, and need somebody to take them from.
+
+### You are a leak · Begun
+
+*Built:* walking, running, climbing and open wounds make more disorder, and standing still makes less. Gold in your wounds makes less too: the more you are like them, the less you disturb. Under the street it counts for less than half. Breaking a statue or walling up a gatehouse disturbs a district at once, and putting it right takes back only half of that.
 
 There is no stealth meter. You add disorder to the district you stand in: more when you are warm, bleeding, running or carrying something rotten, and less when you are cold, washed and still. Angels follow disorder uphill to its source. Hiding means not being the untidiest thing in the room, which makes a filthy room the best place to hide.
 
@@ -188,11 +203,11 @@ Before this the game looked like an antique engraving, in the style Refined Engr
 
 *Still to do:* a way to mark what you can use or should fear, without lines.
 
-### The orbs · Built, meaning proposed
+### The orbs · Built
 
 Spheres hang in the halls, held by nothing. One is behind every gate, they are rare after that, and one was left outside, where it fills the gate for anyone who looks back.
 
-*Proposed:* they are what the city has left. Each holds a share of the reserve, and the line of light around it is that share. When power is spent for good, an orb goes dark. So the one number the game is about can be seen from the street, with no meter.
+They are what the city has left. Each holds a share of the reserve and pays for the part of the hall around it. The line of light around it is that share: it grows thinner and turns from gold to crimson as it is spent, and then it goes out. So the one number the game is about can be seen from the street, with no meter.
 
 ### The palette · Decided
 
@@ -312,7 +327,7 @@ What falls into the lamp's map and the two nearest shadow maps is chosen piece b
 - **Parts.** Some things in the city can be changed: statues, drawbridges and gatehouses so far. Each is a named part of its cell, and a change belongs to that name and not to the *n*-th piece. Shapes can be drawn anew without breaking a save.
 - **The generator takes the changes as an input.** The same style, place and changes give the same pieces. Everything a changed part does uses random numbers of its own, so nothing beside it moves.
 - **At once.** A change is checked against your body and then applied in the same frame, for your feet and for the picture. It is refused if you stand on the thing, hold on to it or are in its way.
-- **The save** is `city.txt`, plain text with one line for each change. A line that cannot be read costs only itself. Later the state of every district that was touched goes there too.
+- **The save** is `city.txt`, plain text with one line for each change. A line that cannot be read costs only itself. So is every district and every orb that is not as it was made. A program from before there were any says that the file is newer and leaves it alone.
 - **Nothing is ever lost.** A file that cannot be read, or is from a newer version, is never written over. A file is copied before it is replaced by one that holds less. Writing goes to a second file, which then takes the place of the first.
 - **The generator has a version**, `GENERATOR` in `edits.rs`. Tests fingerprint the city. When parts move or disappear the version goes up, and a save from before keeps every change whose part still exists.
 
@@ -321,7 +336,8 @@ What falls into the lamp's map and the two nearest shadow maps is chosen piece b
 The city has no sun. Its light falls from the centre, as one distant light with real shadows. Nothing that casts a shadow moves yet, so the shadow maps are kept between frames (`shadows.rs`). Angels will need their own, drawn on top. The renderer works out how light a surface is, and the last pass turns that into the width of its lines.
 
 - *Now*: the distant light and its shadows, ambient light, screen-space occlusion, haze, and the player's lamp, which casts shadows of its own. Its map is drawn anew in every frame, because the lamp is carried.
-- *Later*: a volume of light probes driven by district power, so a failing district actually goes dark; fog that responds to local lights; real refraction in gems. Ray tracing only as an option.
+- *Now, too*: every light belongs to a cell of a district, and goes out with it (`district.glsl`). A dark district gets a little light from its neighbours.
+- *Later*: a volume of light probes, so that light comes around corners; fog that responds to local lights; real refraction in gems. Ray tracing only as an option.
 
 ### Menu and writing
 

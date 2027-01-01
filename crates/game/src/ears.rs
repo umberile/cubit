@@ -4,6 +4,7 @@ use crate::body::Stance;
 use crate::log;
 use crate::player::{Event, Player};
 use cubit_sound::{Cue, Scene, Speaker};
+use cubit_world::power::{Near, LENGTH};
 use cubit_world::{city::shade, STADION};
 use glam::DVec3;
 
@@ -100,15 +101,18 @@ impl Ears {
     }
 
     /// Once per frame. Without a body only the city is heard.
-    pub fn follow(&mut self, eye: DVec3, body: Option<(&Player, Option<Event>)>, dt: f32) {
+    pub fn follow(&mut self, eye: DVec3, districts: &Near, body: Option<(&Player, Option<Event>)>, dt: f32) {
         let here = shade(eye);
         let inward = here.inward as f64 / STADION;
+        let number = (inward / LENGTH as f64).floor() as i32 - districts.first;
+        let [light, disorder, ..] = districts.all.get(number as usize).copied().unwrap_or([1.0, 0.0, 1.0, 0.0]);
         let mut scene = Scene {
             volume: 0.0,
             inside: (inward * 2.0 + 1.0).clamp(0.0, 1.0) as f32,
-            depth: depth(here.height as f64),
+            // Where the light has gone it sounds as it does below.
+            depth: depth(here.height as f64).max((1.0 - light).powi(2) * 0.9),
             // Purer towards the heart, without ever arriving: the first step is the largest.
-            purity: (1.0 - 0.75 * (-inward.max(0.0) / 40.0).exp()) as f32,
+            purity: (1.0 - 0.75 * (-inward.max(0.0) / 40.0).exp()) as f32 * (1.0 - 0.9 * disorder),
             body: 0.0,
             effort: 0.0,
             speed: 0.0,

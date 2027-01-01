@@ -2,6 +2,7 @@
 #include "common.glsl"
 #include "shadow.glsl"
 #include "tone.glsl"
+#include "district.glsl"
 #include "tenebrae/light.glsl"
 
 layout(set = 0, binding = 0) uniform sampler2D colorTex;
@@ -15,6 +16,7 @@ layout(location = 0) out vec4 outColor;
 float thickness(float x, float y) {
     return mix(1.8, mix(0.10, 0.70, smoothstep(500.0, 3200.0, x)), smoothstep(-160.0, 0.0, y));
 }
+float lightAt(float x) { return litAt(x); }
 #include "monolith/march.glsl"
 
 // Keeps its colours up into the lights, and its darks open.
@@ -46,6 +48,16 @@ void main() {
     // Air that no sun reaches still holds the glow from the heart of the city.
     vec3 haze = HEART * (0.02 + 0.40 * pow(west, 4.0) + 1.3 * pow(west, 40.0)) + SKY * 0.07;
     haze = mix(SKY * 0.05, haze, smoothstep(-160.0, 0.0, F.height + dir.y * 200.0));
+    if (F.worn > 0.0) {
+        // And it is only as bright as the districts it lies in.
+        float reach = min(depth > 0.0 ? F.near * length(ray) / depth : 8000.0, 8000.0), sum = 0.0, all = 0.0;
+        for (int i = 0; i < 6; i++) {
+            float t = reach * (float(i) + 0.5) / 6.0, w = exp(-t / 4200.0);
+            sum += w * districtAround(F.inward - dir.x * t).x;
+            all += w;
+        }
+        haze *= mix(0.06, 1.0, sum / all);
+    }
     color = color * air.y + (SUN_COLOR * phase * air.x + haze * (1.0 - air.y)) * mix(1.0, 0.35, centreAt(F.inward));
     color += textureLod(bloomTex, inUv, 0.0).rgb * 0.08;
     outColor = vec4(toScreen(tonemap(color * F.exposure)), 1.0);

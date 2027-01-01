@@ -27,6 +27,7 @@ pub use page::{Align, Face, Page, INK, PAPER};
 
 use ash::vk;
 use bytemuck::{Pod, Zeroable};
+use cubit_world::power::Near;
 use cubit_world::{ChunkGeometry, ChunkId, Shape, Style, TIERS};
 use glam::{DVec3, Mat3, Mat4, Vec3};
 use cull::{Cut, Hiding, With};
@@ -93,6 +94,8 @@ pub struct View {
     pub hands: Option<Hands>,
     /// 1 when the eyes are shut.
     pub closed: f32,
+    /// How the districts around are doing.
+    pub districts: Near,
 }
 
 /// What the stages timed in `Stats` are.
@@ -164,6 +167,9 @@ struct FrameData {
     phase: [f32; 3],
     batches: u64,
     visible: u64,
+    districts: [[f32; 4]; cubit_world::power::NEAR],
+    first_district: f32,
+    worn: f32,
 }
 
 #[repr(C)]
@@ -944,6 +950,9 @@ impl Renderer {
         let [batches, visible] = self.hiding.as_ref().map_or([f.draws.address; 2], |h| h.addresses(slot));
         let data = FrameData {
             phase: shade.phase,
+            districts: view.districts.all,
+            first_district: view.districts.first as f32,
+            worn: view.districts.worn as u8 as f32,
             view_proj: (projection * Mat4::look_to_rh(Vec3::ZERO, forward, up)).to_cols_array(),
             right: right.into(),
             tan_x,

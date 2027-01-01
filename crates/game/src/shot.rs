@@ -2,7 +2,7 @@
 
 use crate::{camera::Camera, lamp, menu::Menu, settings::Settings, streamer::Streamer, window::EXPOSURE, window::FOV_Y};
 use cubit_render::{Hands, Page, Renderer, Stats, View};
-use cubit_world::{Edits, Style};
+use cubit_world::{Edits, Power, Style};
 use std::{fs::File, io::BufWriter, sync::Arc, time::Duration};
 
 pub struct Shot<'a> {
@@ -12,6 +12,8 @@ pub struct Shot<'a> {
     pub style: Style,
     /// What players have changed.
     pub edits: Arc<Edits>,
+    /// And how the districts are.
+    pub power: Power,
     pub lamp: bool,
     /// As if the camera were turning that many radians per second.
     pub turning: f32,
@@ -24,7 +26,7 @@ pub struct Shot<'a> {
 }
 
 pub fn take(shot: Shot) -> Result<(), String> {
-    let Shot { path, size: (width, height), camera, style, edits, lamp, turning, hands, menu, hiding, settings } = shot;
+    let Shot { path, size: (width, height), camera, style, edits, power, lamp, turning, hands, menu, hiding, settings } = shot;
     let mut renderer = Renderer::offscreen(width, height)?;
     renderer.set_resolution(settings.resolution());
     if hiding {
@@ -44,6 +46,7 @@ pub fn take(shot: Shot) -> Result<(), String> {
         velocity: glam::Vec3::ZERO,
         hands: None,
         closed: 0.0,
+        districts: power.near(camera.position),
     };
     loop {
         streamer.update(camera.position, &mut renderer);

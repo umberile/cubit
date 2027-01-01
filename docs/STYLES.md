@@ -64,7 +64,7 @@ Budgets, per view: under 600,000 pieces, under 15 million triangles including sh
 
 ## Shading
 
-`common.glsl` has the frame data `F`, noise, and the simulation's `powerAt` and `insideAt`. Positions
+`common.glsl` has the frame data `F`, noise, `powerAt` and `insideAt`. `district.glsl` says how much light a district still has (`litAt`) and how it is doing. A style that leaves it out never goes dark. Positions
 are metres relative to the camera. `F.inward`, `F.height` and `F.across` say where the camera is
 in its hall. For patterns fixed to the world, start from `F.phase` instead: the same three, kept small, because a
 shader can no longer tell neighbouring millimetres apart a thousand kilometres from the gate.

@@ -1,4 +1,5 @@
-//! `city.txt`, beside the program: where you are, how you are, and everything you changed. It is
+//! `city.txt`, beside the program: where you are, how you are, everything you changed, and every district
+//! and orb that is not as it was. It is
 //! text, so that it can be looked at, sent and repaired.
 //!
 //! Losing a save is the worst thing this program can do to anyone. Three rules prevent it:
@@ -12,7 +13,8 @@
 //! It holds no names, no folders, no dates and nothing about the computer.
 
 use cubit_world::edits::GENERATOR;
-use cubit_world::{Change, Edits, Kind, PartId};
+use cubit_world::power::{District, Orb};
+use cubit_world::{Change, Edits, Kind, PartId, Power};
 use glam::{DVec3, IVec3};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Write};
@@ -24,7 +26,8 @@ use std::thread::JoinHandle;
 const FILE: &str = "city.txt";
 const TITLE: &str = "cubit save ";
 /// Raise it when an older program could not make sense of the file any more.
-const FORMAT: u32 = 1;
+/// 2: districts and orbs.
+const FORMAT: u32 = 2;
 
 #[derive(Clone, Debug, Default)]
 pub struct Save {
@@ -37,6 +40,7 @@ pub struct Save {
     /// Where you wake after you were lost, if that is not the gate.
     pub home: Option<DVec3>,
     pub edits: Edits,
+    pub power: Power,
     /// Changes in the file that could not be read, or are of things this city does not have.
     pub lost: usize,
 }
@@ -88,6 +92,24 @@ fn change(text: &str) -> Option<(PartId, Change)> {
     id.exists().then_some((id, how))
 }
 
+/// Four numbers that say which one, and how it is: a number, or a word for the worst.
+fn state(text: &str, worst: &str) -> Option<([i32; 4], Option<f64>)> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let &[a, b, c, d, how] = &words[..] else { return None };
+    let which = [a.parse().ok()?, b.parse().ok()?, c.parse().ok()?, d.parse().ok()?];
+    Some((which, if how == worst { None } else { Some(how.parse().ok()?) }))
+}
+
+fn district(text: &str, power: &mut Power) -> bool {
+    let Some(([side, hall, storey, number], how)) = state(text, "lost") else { return false };
+    power.restore(District { side, hall, storey, number }, how)
+}
+
+fn orb(text: &str, power: &mut Power) -> bool {
+    let Some(([side, hall, storey, reach], how)) = state(text, "dark") else { return false };
+    power.restore_orb(Orb { side, hall, storey, reach }, how)
+}
+
 fn wounds(text: &str) -> Option<[usize; 2]> {
     let (gold, open) = text.split_once(',')?;
     let count = |t: &str, word: &str| t.trim().strip_suffix(word)?.trim().parse().ok().filter(|n| *n < 100);
@@ -111,8 +133,17 @@ impl Save {
             let kind = Kind::of(part).map_or("", Kind::name);
             lines.push(format!("change = {} {} {} {kind} {} {}", c.x, c.y, c.z, part & 7, how.name()));
         }
+        let (districts, orbs) = self.power.parts();
+        let how = |v: Option<f64>, worst: &str| v.map_or(worst.into(), |v| format!("{v:.6}"));
+        // Orbs first: one that is dark touches every district it paid for.
+        for (Orb { side, hall, storey, reach }, v) in &orbs {
+            lines.push(format!("orb = {side} {hall} {storey} {reach} {}", how(*v, "dark")));
+        }
+        for (District { side, hall, storey, number }, v) in &districts {
+            lines.push(format!("district = {side} {hall} {storey} {number} {}", how(*v, "lost")));
+        }
         // If this is missing, so is something before it.
-        lines.push(format!("end = {}", self.edits.len()));
+        lines.push(format!("end = {}", self.edits.len() + orbs.len() + districts.len()));
         lines.join("\r\n") + "\r\n"
     }
 
@@ -173,6 +204,15 @@ impl Save {
                         save.lost += 1;
                     }
                     known.is_some()
+                }
+                // Without the end of the line, a number is another number.
+                "orb" if finished => {
+                    changes += 1;
+                    orb(value, &mut save.power)
+                }
+                "district" if finished => {
+                    changes += 1;
+                    district(value, &mut save.power)
                 }
                 "end" => {
                     end = value.parse::<usize>().ok();
@@ -365,6 +405,9 @@ mod tests {
         ] {
             s.edits.set(PartId { cell, part: kind.part(place) }, Some(how));
         }
+        let district = |number| District { side: 0, hall: 0, storey: 0, number };
+        assert!(s.power.restore_orb(Orb { side: 0, hall: 0, storey: 0, reach: 0 }, Some(1.25)));
+        assert!(s.power.restore(district(3), None) && s.power.restore(district(12), Some(0.375)));
         s
     }
 
@@ -393,6 +436,27 @@ mod tests {
         // Edited by hand: other line endings, spaces, and nothing after the last line.
         let by_hand = s.write().replace("\r\n", "\n").replace(" = ", "=");
         assert!(matches!(Save::read(by_hand.trim_end()), Found::Whole(_)));
+    }
+
+    #[test]
+    fn what_became_of_the_light_is_in_it_too() {
+        let s = some();
+        let r = Save::read(&s.write()).save().unwrap();
+        assert_eq!(r.power.parts(), s.power.parts());
+        assert_eq!((r.power.parts().0.len(), r.power.parts().1.len()), (2, 1));
+        // An orb that is dark has more to it than one line.
+        let dark = s.write().replace("orb = 0 0 0 0 1.250000", "orb = 0 0 0 0 dark");
+        let Found::Whole(mut r) = Save::read(&dark) else { panic!("{dark}") };
+        r.power.sleep(700.0);
+        assert!(r.power.parts().0.iter().filter(|d| d.1.is_none()).count() > 5);
+        // A save from before there were any.
+        let old = "cubit save 1\r\ngenerator = 1\r\nchange = 5991 -1 1 drawbridge 0 let-down\r\nend = 1\r\n";
+        assert!(matches!(Save::read(old), Found::Whole(s) if s.edits.len() == 1 && s.power.is_untouched()));
+        // And what nobody could have written is a damaged one.
+        for bad in ["district = 0 0 0 3 1.5", "district = 9 0 0 3 lost", "orb = 0 0 0 0 -1", "orb = 0 0 0 0 nan", "district = 0 0 0 99999999999 lost"] {
+            let text = format!("cubit save 2\ngenerator = 1\n{bad}\nend = 1\n");
+            assert!(matches!(Save::read(&text), Found::Damaged(s) if s.power.is_untouched()), "{bad}");
+        }
     }
 
     /// A crash or a full disk can cut a file anywhere.
@@ -464,7 +528,8 @@ mod tests {
     #[test]
     fn what_cannot_be_read_is_never_overwritten() {
         // A file from a newer program or city.
-        for (from, to) in [("save 1", "save 2"), ("generator = 1", "generator = 2")] {
+        let newer = format!("save {}", FORMAT + 1);
+        for (from, to) in [(format!("save {FORMAT}").as_str(), newer.as_str()), ("generator = 1", "generator = 2")] {
             let f = folder("newer");
             let text = some().write().replace(from, to);
             fs::write(f.join(FILE), &text).unwrap();

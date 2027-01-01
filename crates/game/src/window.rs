@@ -15,6 +15,7 @@ use cubit_render::{Page, Renderer, View};
 use cubit_sound::Cue;
 use cubit_world::city::{shade, Address};
 use cubit_world::measure::{cell_at, HALF_CITY};
+use cubit_world::power::Near;
 use cubit_world::stops::{stop_near, Stop};
 use cubit_world::{Style, STADION};
 use glam::{IVec3, Vec3};
@@ -311,6 +312,11 @@ impl App {
         if let travel::Act::Go(to) = act {
             if let Some(from) = self.cage() {
                 self.player.leave(from, to);
+                let km = self.player.journey.map_or(0.0, |j| j.km);
+                self.ears.cue(Cue::Cage);
+                for cue in self.changes.ride(&self.player, km) {
+                    self.ears.cue(cue);
+                }
             }
         }
         if act != travel::Act::Nothing {
@@ -529,7 +535,14 @@ impl App {
         if self.tour.is_none() {
             self.changes.covered = paused || !self.captured;
             self.changes.follow(&self.player, &self.camera, self.flying);
+            if !paused {
+                for cue in self.changes.live(&self.player, self.flying, dt) {
+                    self.ears.cue(cue);
+                }
+            }
         }
+        // A measuring tour sees the same city everywhere.
+        let districts = if self.tour.is_some() { Near::default() } else { self.changes.near(self.camera.position) };
         self.motion.follow(&self.camera, dt);
         self.streamer.update(self.camera.position, renderer);
         if let Some(next) = &mut self.next {
@@ -557,7 +570,7 @@ impl App {
             self.ears.hold();
         } else {
             self.carried.follow(forward, pace, dt as f32);
-            self.ears.follow(self.camera.position, (!self.flying).then_some((&self.player, event)), dt as f32);
+            self.ears.follow(self.camera.position, &districts, (!self.flying).then_some((&self.player, event)), dt as f32);
         }
         renderer.render(&View {
             style: self.streamer.style,
@@ -571,6 +584,7 @@ impl App {
             velocity: self.motion.velocity,
             hands: (!self.flying).then(|| self.player.hands(time)),
             closed,
+            districts,
         }, &page)?;
         self.note(now, ms);
         if let (true, Some(renderer)) = (toured, &self.renderer) {
@@ -602,13 +616,14 @@ impl App {
                 None => String::new(),
             };
             window.set_title(&format!(
-                "cubit | {}{loading} | {:.0} fps, GPU {:.1} ms | {:.2} stadia from the gate, {:.0} m {} the street | {doing} | {}{log}",
+                "cubit | {}{loading} | {:.0} fps, GPU {:.1} ms | {:.2} stadia from the gate, {:.0} m {} the street{} | {doing} | {}{log}",
                 self.streamer.style.name(),
                 self.frames as f64 / elapsed,
                 renderer.stats.gpu_ms,
                 HALF_CITY as f64 - p.x / STADION,
                 height.abs(),
                 if height < 0.0 { "below" } else { "above" },
+                self.changes.mood(p),
                 summary(renderer),
             ));
             self.titled = now;
@@ -649,7 +664,8 @@ impl App {
         self.tally.add(ms, &renderer.stats);
         if now - self.tallied > EVERY {
             let how = if self.menu.is_some() { "in the menu" } else if self.flying { "flying" } else { "on foot" };
-            log::line(&format!("{} | {}, {how}. {}", self.tally.describe(), self.streamer.style.name(), place(&self.camera)));
+            let mood = self.changes.mood(self.camera.position);
+            log::line(&format!("{} | {}, {how}. {}{mood}", self.tally.describe(), self.streamer.style.name(), place(&self.camera)));
             (self.tally, self.tallied) = (Tally::default(), now);
         }
     }
