@@ -2,6 +2,7 @@
 //! not. Each style has one file here, and a matching one in `crates/render/src/styles`.
 
 use crate::city;
+use crate::edits::Edits;
 use crate::piece::Piece;
 use glam::{IVec3, Vec3};
 
@@ -45,8 +46,8 @@ impl Style {
     }
 
     /// Emits every piece of one tier that belongs to `cell`. `base` is the cell's minimum corner
-    /// relative to the chunk's origin.
-    pub fn build_cell(self, cell: IVec3, tier: u8, base: Vec3, out: &mut Vec<Piece>) {
+    /// relative to the chunk's origin. Only the engraved city has parts that can be changed.
+    pub fn build_cell(self, cell: IVec3, tier: u8, base: Vec3, edits: &Edits, out: &mut Vec<Piece>) {
         let Some(spot) = city::spot(cell) else { return };
         // Only the engraved city has a front towards the open centre.
         if spot.part == city::Part::Heart && !matches!(self, Style::Engraving | Style::Refined) {
@@ -55,7 +56,7 @@ impl Style {
         match self {
             Style::Basilica => basilica::build_cell(&spot, tier, base, out),
             Style::Monolith => monolith::build_cell(&spot, tier, base, out),
-            Style::Engraving | Style::Refined => engraving::build_cell(&spot, tier, base, out),
+            Style::Engraving | Style::Refined => engraving::build_cell(&spot, tier, base, edits, out),
             Style::Lattice => lattice::build_cell(&spot, tier, base, out),
             Style::Ossuary => ossuary::build_cell(&spot, tier, base, out),
         }

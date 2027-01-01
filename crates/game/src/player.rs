@@ -5,8 +5,9 @@ use crate::camera::Camera;
 use crate::hands::{Doing, Motion, Wounds};
 use crate::solid::Solids;
 use cubit_render::Hands;
-use cubit_world::Style;
+use cubit_world::{Edits, Style};
 use glam::DVec3;
+use std::sync::Arc;
 
 /// Seconds after breaking until the eyes open, until you can move, and until the hands come down.
 const OPENS: f32 = 1.7;
@@ -46,10 +47,10 @@ pub struct Player {
 
 impl Player {
     /// Puts a body where the camera is.
-    pub fn at(camera: &Camera, style: Style) -> Player {
+    pub fn at(camera: &Camera, style: Style, edits: Arc<Edits>) -> Player {
         Player {
             body: Body::standing(camera.position - DVec3::Y * EYE),
-            solids: Solids::new(style),
+            solids: Solids::new(style, edits),
             wounds: Wounds::new(),
             motion: Motion::new(Doing::Idle),
             doing: Doing::Idle,
@@ -145,7 +146,7 @@ mod tests {
 
     #[test]
     fn a_long_fall_breaks_you_once_and_you_get_up_again() {
-        let mut p = Player::at(&Camera::looking([1.4, 30.0, 14.0], [0.0, 0.0]), Style::Refined);
+        let mut p = Player::at(&Camera::looking([1.4, 30.0, 14.0], [0.0, 0.0]), Style::Refined, Arc::default());
         let mut events = Vec::new();
         let mut shut = 0.0f32;
         for _ in 0..900 {
@@ -160,7 +161,7 @@ mod tests {
 
     #[test]
     fn falling_out_of_the_gate_ends_back_inside() {
-        let mut p = Player::at(&Camera::looking([-1.0, 0.0, 0.0], [0.0, 0.0]), Style::Refined);
+        let mut p = Player::at(&Camera::looking([-1.0, 0.0, 0.0], [0.0, 0.0]), Style::Refined, Arc::default());
         let mut events = Vec::new();
         for _ in 0..6000 {
             events.extend(p.step(&Wish::default(), 1.0 / 90.0));

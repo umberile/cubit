@@ -32,6 +32,8 @@ pub struct Piece {
     /// Meaning is up to the style's surface shader.
     pub material: u8,
     pub seed: u16,
+    /// What a player can change together, or 0 for what is fixed. See `edits.rs`.
+    pub part: u8,
 }
 
 impl Piece {

@@ -3,12 +3,14 @@
 
 mod body;
 mod camera;
+mod changes;
 mod ears;
 mod hands;
 mod lamp;
 mod log;
 mod menu;
 mod player;
+mod save;
 mod settings;
 mod shot;
 mod solid;
@@ -39,6 +41,7 @@ cubit
         --no-lamp            put out the lamp
         --menu               with the menu open
         --brightness 150     in percent, and the same for --resolution
+        --city FILE          with what was changed in a save, and from where it was made
         --hands POSE         show your hands: idle, run, fall, climb, look
         --gold N --wounds N  how many of their wounds are closed with gold, and how many are open
   cubit --sound FILE.wav     write down what a walk into the dark sounds like
@@ -60,6 +63,9 @@ fn run() -> Result<(), String> {
     let mut lamp = true;
     let mut hands = None;
     let (mut flying, mut measure, mut menu) = (false, false, false);
+    // Whether to start where a save ends.
+    let mut resume = true;
+    let mut city = None;
     let mut settings = Settings::default();
     let mut hall = camera::EAST;
     let (mut gold, mut wounds) = (0, 1);
@@ -74,6 +80,7 @@ fn run() -> Result<(), String> {
                     .position(|v| v.0 == name)
                     .ok_or(format!("There is no view called {name}\n\n{HELP}"))?;
                 camera = camera::Camera::at_view(view);
+                resume = false;
                 flying = view > 0;
             }
             "--style" => {
@@ -107,6 +114,7 @@ fn run() -> Result<(), String> {
                     return Err(format!("{text} is not five numbers\n\n{HELP}"));
                 };
                 camera = camera::Camera::within(hall, [inward, height, across], [yaw as f32, pitch as f32]);
+                resume = false;
             }
             "--hall" => {
                 let text = value("three numbers, like 1,33,0")?;
@@ -116,6 +124,7 @@ fn run() -> Result<(), String> {
                 };
                 hall = Address { side, hall: number, storey };
                 camera = camera::Camera::within(hall, [1.4, body::EYE, 14.0], [-6.0, 9.0]);
+                resume = false;
             }
             "--turning" => {
                 let text = value("degrees per second")?;
@@ -127,8 +136,13 @@ fn run() -> Result<(), String> {
                 let number = text.parse().map_err(|_| format!("{text} is not a number\n\n{HELP}"))?;
                 settings.set(if arg == "--brightness" { Setting::Brightness } else { Setting::Resolution }, number);
             }
+            "--city" => {
+                let path = value("a file name")?;
+                let found = save::Save::from_file(std::path::Path::new(&path)).save();
+                city = Some(found.ok_or(format!("{path} cannot be read, or is from a newer version"))?);
+            }
             "--no-lamp" => lamp = false,
-            "--fly" => flying = true,
+            "--fly" => (flying, resume) = (true, false),
             "--measure" => measure = true,
             "--hands" => {
                 let name = value("a pose")?;
@@ -146,12 +160,19 @@ fn run() -> Result<(), String> {
     }
     match shot {
         Some(path) => {
+            let city = city.unwrap_or_default();
+            if let (true, Some(feet)) = (resume, city.feet) {
+                let [yaw, pitch] = city.look.map(f32::to_radians);
+                camera = camera::Camera { position: feet + glam::DVec3::Y * body::EYE, yaw, pitch, ..camera };
+            }
+            let edits = std::sync::Arc::new(city.edits);
             let hands = hands.map(|d| hands::Wounds::with(gold, wounds).on(hands::Motion::new(d).poses(0.0, 0.0, d)));
-            shot::take(shot::Shot { path: &path, size: size.unwrap_or((1920, 1080)), camera, style, lamp, turning, hands, menu, settings })
+            shot::take(shot::Shot { path: &path, size: size.unwrap_or((1920, 1080)), camera, style, edits, lamp, turning, hands, menu, settings })
         }
+        None if city.is_some() => Err("--city goes with --shot. The game itself reads city.txt beside the program.".into()),
         None => {
             let logged = log::open();
-            let result = window::open(window::Start { camera, settings: Settings::load(), style, lamp, flying, measure, size: size.unwrap_or((1600, 900)), logged });
+            let result = window::open(window::Start { camera, settings: Settings::load(), style, lamp, flying, measure, resume, size: size.unwrap_or((1600, 900)), logged });
             if let Err(e) = &result {
                 log::line(&format!("STOPPED: {e}"));
             }

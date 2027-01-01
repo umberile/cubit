@@ -38,6 +38,8 @@ pub struct Frame<'a> {
     pub rng: Rng,
     /// Goes with the material, in its upper four bits.
     pub mark: u8,
+    /// What it is part of. See `Piece::part`.
+    pub part: u8,
 }
 
 impl Frame<'_> {
@@ -53,6 +55,7 @@ impl Frame<'_> {
             shape,
             material: material.into() | self.mark << 4,
             seed: self.rng.next_u32() as u16,
+            part: self.part,
         });
     }
 
@@ -107,6 +110,7 @@ pub fn for_walls(spot: &Spot, tier: u8, base: Vec3, out: &mut Vec<Piece>, mut dr
             rng: Rng::at(cell, 100 + i as u64 * 10 + tier as u64),
             out,
             mark: 0,
+            part: 0,
         };
         dress(&mut f, i as u64);
     }
@@ -132,6 +136,7 @@ pub fn for_floors(spot: &Spot, tier: u8, base: Vec3, out: &mut Vec<Piece>, mut d
             rng: Rng::at(cell, 200 + i as u64 * 10 + tier as u64),
             out,
             mark: 0,
+            part: 0,
         };
         dress(&mut f, i == 1);
     }
@@ -139,5 +144,5 @@ pub fn for_floors(spot: &Spot, tier: u8, base: Vec3, out: &mut Vec<Piece>, mut d
 
 /// A frame at the centre of a cell, aligned with the world, for structures that stand free.
 pub fn free_frame<'a>(spot: &Spot, tier: u8, base: Vec3, out: &'a mut Vec<Piece>) -> Frame<'a> {
-    Frame { origin: base + Vec3::splat(H), rot: Quat::IDENTITY, rng: Rng::at(spot.cell, 300 + tier as u64), out, mark: 0 }
+    Frame { origin: base + Vec3::splat(H), rot: Quat::IDENTITY, rng: Rng::at(spot.cell, 300 + tier as u64), out, mark: 0, part: 0 }
 }

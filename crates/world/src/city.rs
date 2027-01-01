@@ -225,7 +225,7 @@ pub fn spot(cell: IVec3) -> Option<Spot> {
         s.part = Part::Heart;
         return (cell.y >= ABYSS).then_some(s);
     }
-    if y >= ROOF || y < -FOUNDATION * 12 {
+    if !(-FOUNDATION * 12..ROOF).contains(&y) {
         return None;
     }
     (s.roof, s.event) = reach(at, g);

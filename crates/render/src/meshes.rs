@@ -314,14 +314,14 @@ mod tests {
     /// The generator and the renderer are separate crates, so check that they agree.
     #[test]
     fn every_shape_a_style_places_has_a_mesh() {
-        use cubit_world::{generate, wanted, STADION};
+        use cubit_world::{generate, wanted, Edits, STADION};
         let spawn = glam::DVec3::new(5994.0 * STADION, 2.0, 0.0);
         for style in Style::ALL {
             let mut m = Meshes::default();
             let mut set = m.common();
             (look(style).shapes)(&mut m, &mut set);
             for id in wanted(spawn) {
-                for (slot, r) in generate(style, id).ranges.iter().enumerate() {
+                for (slot, r) in generate(style, id, &Edits::default()).ranges.iter().enumerate() {
                     assert!(r.is_empty() || !set.near[slot].is_empty(), "{style:?} has no mesh for slot {slot}");
                 }
             }

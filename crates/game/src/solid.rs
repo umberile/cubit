@@ -4,9 +4,10 @@
 use cubit_render::{solid_shapes, Corner};
 use cubit_world::city::is_open;
 use cubit_world::measure::{cell_at, cell_origin};
-use cubit_world::{Piece, Style, STADION};
+use cubit_world::{Edits, Kind, PartId, Piece, Style, STADION};
 use glam::{DVec3, IVec3, Mat3, Quat, Vec3};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// Pieces are gathered this far around the body, in metres, and again once it has moved half as far.
 const REACH: f32 = 12.0;
@@ -53,6 +54,47 @@ impl Tree {
             self.triangles[n.first as usize..(n.first + n.count) as usize].iter().for_each(&mut found);
         }
     }
+
+    /// How many times `way` it takes from `from` to the nearest triangle, if that is less than `most`.
+    /// Both are seen from inside a piece of this half-size.
+    fn ray(&self, from: Vec3, way: Vec3, half: Vec3, mut most: f32) -> Option<f32> {
+        let (start, step) = (from / half, (way / half).recip());
+        let mut hit = None;
+        let mut stack = vec![0u32];
+        while let Some(i) = stack.pop() {
+            let Some(n) = self.nodes.get(i as usize) else { continue };
+            let (a, b) = ((n.min - self.slack - start) * step, (n.max + self.slack - start) * step);
+            // Where the way is level, 0 times infinity is nothing, and `min` and `max` skip it.
+            if a.min(b).max_element().max(0.0) > a.max(b).min_element().min(most) {
+                continue;
+            }
+            if n.count == 0 {
+                stack.extend([i + 1, n.first]);
+                continue;
+            }
+            for t in &self.triangles[n.first as usize..(n.first + n.count) as usize] {
+                if let Some(at) = pierce(from, way, t.map(|k| k.place(half))).filter(|at| *at < most) {
+                    (most, hit) = (at, Some(at));
+                }
+            }
+        }
+        hit
+    }
+}
+
+/// Where a line meets a triangle, from either side. After Möller and Trumbore.
+fn pierce(from: Vec3, way: Vec3, [a, b, c]: [Vec3; 3]) -> Option<f32> {
+    let (ab, ac, to) = (b - a, c - a, from - a);
+    let p = way.cross(ac);
+    let det = ab.dot(p);
+    if det.abs() < 1e-9 {
+        return None;
+    }
+    let u = to.dot(p) / det;
+    let q = to.cross(ab);
+    let v = way.dot(q) / det;
+    let at = ac.dot(q) / det;
+    (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && at >= 0.0).then_some(at)
 }
 
 fn split(nodes: &mut Vec<Node>, triangles: &mut [[Corner; 3]], start: usize, end: usize) {
@@ -101,8 +143,25 @@ struct Placed {
     shape: u8,
 }
 
+impl Placed {
+    /// `origin` is the corner of the piece's cell.
+    fn new(p: &Piece, origin: Vec3) -> Placed {
+        Placed { pos: origin + p.pos, extent: p.extent(), half: p.half, rot: p.rot, shape: p.shape.0 }
+    }
+}
+
+/// Why something cannot be changed just now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hindrance {
+    /// You would lose the ground under your feet, or your hold.
+    Standing,
+    /// It would end up inside you.
+    Between,
+}
+
 pub struct Solids {
     pub style: Style,
+    edits: Arc<Edits>,
     shapes: Vec<Tree>,
     /// Pieces by the cell that owns them, relative to its corner. They can reach into other cells.
     cells: HashMap<(IVec3, u8), Vec<Piece>>,
@@ -147,9 +206,9 @@ fn way_back(at: DVec3) -> Option<DVec3> {
 const OVERHANG: [[i32; 3]; 3] = [[5, 2, 3], [2, 2, 1], [1, 1, 1]];
 
 impl Solids {
-    pub fn new(style: Style) -> Solids {
+    pub fn new(style: Style, edits: Arc<Edits>) -> Solids {
         let shapes = solid_shapes(style).into_iter().map(Tree::new).collect();
-        Solids { style, shapes, cells: HashMap::new(), centre: None, near: Vec::new(), base: DVec3::INFINITY, leaks: 0 }
+        Solids { style, edits, shapes, cells: HashMap::new(), centre: None, near: Vec::new(), base: DVec3::INFINITY, leaks: 0 }
     }
 
     fn gather(&mut self, at: DVec3) {
@@ -172,7 +231,7 @@ impl Solids {
                             let key = (cell + IVec3::new(x, y, z), tier as u8);
                             self.cells.entry(key).or_insert_with(|| {
                                 let mut pieces = Vec::new();
-                                self.style.build_cell(key.0, key.1, Vec3::ZERO, &mut pieces);
+                                self.style.build_cell(key.0, key.1, Vec3::ZERO, &self.edits, &mut pieces);
                                 pieces
                             });
                         }
@@ -190,9 +249,9 @@ impl Solids {
                 if (pos.abs() - p.half.length()).max_element() > REACH {
                     continue;
                 }
-                let extent = p.extent();
-                if (pos.abs() - extent).max_element() <= REACH {
-                    self.near.push(Placed { pos, extent, half: p.half, rot: p.rot, shape: p.shape.0 });
+                let placed = Placed::new(p, origin);
+                if (pos.abs() - placed.extent).max_element() <= REACH {
+                    self.near.push(placed);
                 }
             }
         }
@@ -211,12 +270,17 @@ impl Solids {
             let depth = way.length() as f32;
             return Some(Contact { normal: way.as_vec3() / depth, depth });
         }
+        self.press(&self.near, body, counts)
+    }
+
+    /// The deepest place where the capsule overlaps one of these pieces.
+    fn press(&self, pieces: &[Placed], body: &Capsule, counts: impl Fn(Vec3) -> bool) -> Option<Contact> {
         let low = (body.feet - self.base).as_vec3() + Vec3::Y * body.radius;
         let high = low + Vec3::Y * (body.height - 2.0 * body.radius);
         let middle = (low + high) * 0.5;
         let size = Vec3::new(body.radius, body.height * 0.5, body.radius);
         let mut best: Option<Contact> = None;
-        for p in &self.near {
+        for p in pieces {
             if ((p.pos - middle).abs() - p.extent - size).max_element() > 0.0 {
                 continue;
             }
@@ -243,6 +307,95 @@ impl Solids {
             });
         }
         best
+    }
+
+    /// What a look from `eye` along `way` falls on, if it is something that can be changed.
+    pub fn aim(&self, eye: DVec3, way: Vec3, reach: f32) -> Option<PartId> {
+        self.cast(eye, way, reach).map(|(_, id)| id).filter(|id| id.part != 0)
+    }
+
+    /// The first thing on the way, and how far it is.
+    pub fn cast(&self, eye: DVec3, way: Vec3, reach: f32) -> Option<(f32, PartId)> {
+        let (mut nearest, mut found) = (reach, None);
+        for ((cell, _), pieces) in &self.cells {
+            let origin = (cell_origin(*cell) - eye).as_vec3();
+            for p in pieces {
+                let to = origin + p.pos;
+                let (along, size) = (to.dot(way), p.half.length());
+                if along < -size || along > nearest + size || to.length_squared() - along * along > size * size {
+                    continue;
+                }
+                let turn = p.rot.conjugate();
+                let (from, way) = (turn * -to, turn * way);
+                let mut hit = self.shapes[p.shape.0 as usize].ray(from, way, p.half, nearest);
+                if hit.is_none() && Kind::of(p.part) == Some(Kind::Gatehouse) {
+                    // You aim at a hole as if it were filled.
+                    let at = -from.z / way.z;
+                    let on = (from + way * at).abs();
+                    hit = (at > 0.0 && at < nearest && on.x < p.half.x && on.y < p.half.y).then_some(at);
+                }
+                if let Some(at) = hit {
+                    nearest = at;
+                    found = Some((at, PartId { cell: *cell, part: p.part }));
+                }
+            }
+        }
+        found
+    }
+
+    /// Whether the body would suffer from a change in this cell.
+    pub fn hindrance(&mut self, body: &Capsule, climbing: bool, edits: &Edits, cell: IVec3) -> Option<Hindrance> {
+        self.gather(body.feet);
+        let origin = (cell_origin(cell) - self.base).as_vec3();
+        let build = |edits: &Edits| {
+            let mut pieces = Vec::new();
+            (0..3).for_each(|tier| self.style.build_cell(cell, tier, Vec3::ZERO, edits, &mut pieces));
+            pieces.retain(|p| p.part != 0);
+            pieces
+        };
+        let (old, new) = (build(&self.edits), build(edits));
+        // What is there before and after does no harm.
+        let only = |these: &[Piece], those: &[Piece]| -> Vec<Placed> {
+            let same = |a: &Piece, b: &Piece| (a.pos, a.half, a.rot, a.shape) == (b.pos, b.half, b.rot, b.shape);
+            these.iter().filter(|p| !those.iter().any(|q| same(p, q))).map(|p| Placed::new(p, origin)).collect()
+        };
+        let under = Capsule { feet: body.feet - DVec3::Y * 0.3, ..*body };
+        let held = Capsule { radius: body.radius + 0.25, ..*body };
+        let gone = only(&old, &new);
+        if self.press(&gone, &under, |n| n.y > 0.5).is_some() || climbing && self.press(&gone, &held, |_| true).is_some() {
+            return Some(Hindrance::Standing);
+        }
+        let wide = Capsule { radius: body.radius + 0.5, ..*body };
+        let come = only(&new, &old);
+        // Inside of something large no side of it is near.
+        let middle = (body.feet - self.base).as_vec3() + Vec3::Y * (body.height * 0.5);
+        let inside = come.iter().any(|p| (p.rot.conjugate() * (middle - p.pos)).abs().cmple(p.half).all());
+        (inside || self.press(&come, &wide, |_| true).is_some()).then_some(Hindrance::Between)
+    }
+
+    /// Whether a body may be here: not inside anything, and not deep in the stone between the halls.
+    pub fn has_room(&mut self, body: &Capsule) -> bool {
+        let cell = cell_at(body.feet);
+        let near = (0..27).any(|i| is_open(cell + IVec3::new(i % 3, i / 3 % 3, i / 9) - 1));
+        // Ground that was written down in tenths of a millimetre may be a hair higher.
+        let leaks = self.leaks;
+        let fits = near && self.touch(body).is_none_or(|c| c.depth < 0.01);
+        // Asking is no leak.
+        self.leaks = leaks;
+        fits
+    }
+
+    /// Makes changes in these cells solid.
+    pub fn change(&mut self, edits: &Arc<Edits>, cells: &[IVec3]) {
+        self.edits = edits.clone();
+        for ((cell, tier), pieces) in &mut self.cells {
+            if cells.contains(cell) {
+                pieces.clear();
+                self.style.build_cell(*cell, *tier, Vec3::ZERO, edits, pieces);
+            }
+        }
+        // Look around again before the next step.
+        self.base = DVec3::INFINITY;
     }
 
     #[cfg(test)]

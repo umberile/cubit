@@ -5,12 +5,14 @@
 
 pub mod build;
 pub mod city;
+pub mod edits;
 pub mod measure;
 pub mod piece;
 pub mod rng;
 pub mod stream;
 pub mod styles;
 
+pub use edits::{Change, Edits, Kind, PartId};
 pub use measure::{CUBIT, STADION};
 pub use piece::{Piece, Shape};
 pub use stream::{generate, wanted, wants, ChunkGeometry, ChunkId, TIERS};

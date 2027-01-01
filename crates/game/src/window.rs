@@ -2,6 +2,7 @@
 
 use crate::body::{Stance, Wish};
 use crate::camera::{Camera, Motion, VIEWS};
+use crate::changes::Changes;
 use crate::ears::Ears;
 use crate::lamp;
 use crate::log::{self, Tally};
@@ -15,7 +16,7 @@ use cubit_sound::Cue;
 use cubit_world::city::{shade, Address};
 use cubit_world::measure::{cell_at, HALF_CITY};
 use cubit_world::{Style, STADION};
-use glam::Vec3;
+use glam::{IVec3, Vec3};
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
@@ -47,6 +48,7 @@ struct App {
     camera: Camera,
     motion: Motion,
     player: Player,
+    changes: Changes,
     /// Out of the body: the camera goes wherever it likes.
     flying: bool,
     /// Space was pressed since the last frame.
@@ -92,24 +94,31 @@ pub struct Start {
     pub lamp: bool,
     pub flying: bool,
     pub measure: bool,
+    /// Go on where you stopped last time, if there is a save.
+    pub resume: bool,
     pub size: (u32, u32),
     /// Whether there is a `log.txt`.
     pub logged: bool,
 }
 
 pub fn open(start: Start) -> Result<(), String> {
-    let Start { camera, settings, style, lamp, flying, measure, size, logged } = start;
+    let Start { mut camera, settings, style, lamp, flying, measure, resume, size, logged } = start;
     let events = EventLoop::new().map_err(|e| format!("Could not start the window system: {e}"))?;
     events.set_control_flow(ControlFlow::Poll);
+    // A measuring tour is the same for everyone, and leaves nothing behind.
+    let mut changes = Changes::open(log::folder().filter(|_| !measure).as_deref());
+    let mut player = Player::at(&camera, style, changes.edits.clone());
+    changes.resume(&mut player, &mut camera, resume);
     let now = Instant::now();
     let mut app = App {
         renderer: None,
         window: None,
-        streamer: Streamer::new(style),
+        streamer: Streamer::new(style, changes.edits.clone()),
         next: None,
         camera,
         motion: Motion::default(),
-        player: Player::at(&camera, style),
+        player,
+        changes,
         flying,
         jump: false,
         lamp,
@@ -140,6 +149,7 @@ pub fn open(start: Start) -> Result<(), String> {
     };
     events.run_app(&mut app).map_err(|e| format!("The window system stopped: {e}"))?;
     app.save();
+    app.changes.keep(&app.player);
     app.failure.map_or(Ok(()), Err)
 }
 
@@ -180,6 +190,7 @@ impl App {
             w.set_cursor_visible(true);
             self.captured = false;
             self.held.clear();
+            self.changes.aiming = false;
         }
     }
 
@@ -211,6 +222,7 @@ impl App {
         if self.menu.is_none() && self.tour.is_none() {
             self.capture(false);
             self.jump = false;
+            self.changes.keep(&self.player);
             self.menu = Some(Menu::new(self.cursor));
         }
     }
@@ -231,6 +243,23 @@ impl App {
                 self.capture(true);
             }
             Act::Quit => self.quit = true,
+            Act::Again => {
+                if let Some(cells) = self.changes.begin_again(&mut self.player, &mut self.camera) {
+                    self.show(&cells);
+                    self.flying = false;
+                    self.motion.forget();
+                }
+                self.menu = None;
+                self.capture(true);
+            }
+        }
+    }
+
+    /// Draws these cells anew, from the next picture on.
+    fn show(&mut self, cells: &[IVec3]) {
+        let Some(r) = &mut self.renderer else { return };
+        for s in [Some(&mut self.streamer), self.next.as_mut()].into_iter().flatten() {
+            s.change(&self.changes.edits, cells, r);
         }
     }
 
@@ -240,11 +269,14 @@ impl App {
 
     /// What lies over the picture.
     fn page(&self) -> Page {
-        match &self.menu {
-            Some(menu) => menu.page(&self.settings, self.size()),
-            None if self.captured || self.tour.is_some() => Page::default(),
+        let mut page = match &self.menu {
+            Some(menu) => return menu.page(&self.settings, self.size()),
+            None if self.tour.is_some() => return Page::default(),
+            None if self.captured => Page::default(),
             None => menu::note("Click to look around. Esc opens the menu.", self.size()),
-        }
+        };
+        self.changes.print(&mut page, self.size(), self.streamer.style, self.flying, self.captured);
+        page
     }
 
     fn start_tour(&mut self) {
@@ -270,6 +302,13 @@ impl App {
             if code == KeyCode::Escape {
                 log::line("TOUR: stopped by hand.");
                 self.end_tour();
+            }
+            return;
+        }
+        if let (Some(verb), true) = (Changes::verb(code), self.changes.aiming) {
+            if let Some((cell, cue)) = self.changes.act(verb, &mut self.player) {
+                self.show(&[cell]);
+                self.ears.cue(cue);
             }
             return;
         }
@@ -327,7 +366,7 @@ impl App {
             r.clear_style(old.style);
         }
         if style != self.streamer.style {
-            self.next = Some(Streamer::new(style));
+            self.next = Some(Streamer::new(style, self.changes.edits.clone()));
         }
     }
 
@@ -394,6 +433,9 @@ impl App {
         if self.camera.position.distance(before) > 1000.0 * dt + 1.0 && !(self.flying && self.tour.is_none()) {
             self.motion.forget();
         }
+        if self.tour.is_none() {
+            self.changes.follow(&self.player, &self.camera, self.flying);
+        }
         self.motion.follow(&self.camera, dt);
         self.streamer.update(self.camera.position, renderer);
         if let Some(next) = &mut self.next {
@@ -401,7 +443,7 @@ impl App {
             if next.is_settled() && renderer.is_settled() {
                 renderer.clear_style(self.streamer.style);
                 self.streamer = self.next.take().unwrap();
-                self.player.solids = Solids::new(self.streamer.style);
+                self.player.solids = Solids::new(self.streamer.style, self.changes.edits.clone());
                 log::line(&format!("now in {}", self.streamer.style.name()));
             }
         }
@@ -560,6 +602,9 @@ impl ApplicationHandler for App {
                     None if pressed && self.tour.is_none() => self.capture(true),
                     None => {}
                 }
+            }
+            WindowEvent::MouseInput { state, button: MouseButton::Right, .. } => {
+                self.changes.aiming = self.captured && self.menu.is_none() && state == ElementState::Pressed;
             }
             WindowEvent::MouseWheel { delta, .. } => self.camera.change_speed(match delta {
                 MouseScrollDelta::LineDelta(_, y) => y as f64,

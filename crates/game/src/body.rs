@@ -81,7 +81,7 @@ impl Body {
         self.feet + DVec3::Y * (EYE + self.dip as f64)
     }
 
-    fn capsule(&self) -> Capsule {
+    pub fn capsule(&self) -> Capsule {
         Capsule { feet: self.feet, height: HEIGHT, radius: RADIUS }
     }
 
@@ -303,7 +303,8 @@ impl Body {
 mod tests {
     use super::*;
     use crate::camera::Camera;
-    use cubit_world::{city::Address, Style, STADION};
+    use cubit_world::{city::Address, Kind, PartId, Style, STADION};
+    use std::sync::Arc;
 
     const DT: f32 = 1.0 / 60.0;
 
@@ -318,7 +319,7 @@ mod tests {
     #[test]
     fn stands_on_the_street_and_walks_along_it_in_every_style() {
         for style in Style::ALL {
-            let mut solids = Solids::new(style);
+            let mut solids = Solids::new(style, Arc::default());
             let mut b = at(1.4, 2.0, 14.0);
             for _ in 0..90 {
                 b.step(&mut solids, &Wish::default(), DT);
@@ -337,7 +338,7 @@ mod tests {
 
     #[test]
     fn a_balustrade_stops_walking_but_not_climbing_and_the_fall_ends() {
-        let mut solids = Solids::new(Style::Refined);
+        let mut solids = Solids::new(Style::Refined, Arc::default());
         // Between two of the statues.
         let mut b = at(2.5, 0.5, 30.0);
         for _ in 0..900 {
@@ -357,7 +358,7 @@ mod tests {
 
     #[test]
     fn climbs_out_of_the_underlayer() {
-        let mut solids = Solids::new(Style::Refined);
+        let mut solids = Solids::new(Style::Refined, Arc::default());
         // At a pier between two arches.
         let mut b = at(4.0, -1290.0, 240.0);
         for _ in 0..60 {
@@ -386,7 +387,7 @@ mod tests {
         };
         let floor = city::DEPTH as f64 * STADION;
         for (style, seed) in [(Style::Refined, 0), (Style::Refined, 1), (Style::Basilica, 2), (Style::Ossuary, 3)] {
-            let mut solids = Solids::new(style);
+            let mut solids = Solids::new(style, Arc::default());
             let mut b = at(2.0 + seed as f64 * 2.3, 0.5, 0.0);
             let mut wish = Wish::default();
             for i in 0..4000 {
@@ -413,7 +414,7 @@ mod tests {
 
     /// Runs one way for a while. Where it ended, and how deep below the start it got.
     fn run(hall: Address, place: [f64; 3], way: Vec3, seconds: u32) -> (DVec3, f64) {
-        let mut solids = Solids::new(Style::Refined);
+        let mut solids = Solids::new(Style::Refined, Arc::default());
         let start = hall.place(place);
         let (mut b, mut low) = (Body::standing(start), 0.0f64);
         for _ in 0..seconds * 60 {
@@ -428,9 +429,11 @@ mod tests {
     fn the_rest_of_the_city_can_be_walked() {
         let hall = |side, hall, storey| Address { side, hall, storey };
         for h in [hall(0, 0, 0), hall(1, 3, 40), hall(3, -20, 155)] {
-            // Crossings lie 8 cells into every 12.
-            let (moved, low) = run(h, [212.5, 0.1, 0.0], Vec3::Z, 90);
-            assert!(moved.z > 450.0 && low > -2.0, "{h:?}: from the street into a side street: {moved} {low}");
+            // Crossings lie 8 cells into every 12. Where a drawbridge is up, there is stone on the other side.
+            let bridge = PartId { cell: cell_at(h.place([212.5, -1.0, STADION])), part: Kind::Drawbridge.part(0) };
+            let side = if bridge.exists() { -1.0 } else { 1.0 };
+            let (moved, low) = run(h, [212.5, 0.1, 0.0], Vec3::Z * side, 90);
+            assert!(moved.z.abs() > 450.0 && low > -2.0, "{h:?}: from the street into a side street: {moved} {low}");
             let (moved, low) = run(h, [212.5, 0.1, 60.5 * STADION - 300.0], Vec3::Z, 90);
             assert!(moved.z > 450.0 && low > -2.0, "{h:?}: into the next hall: {moved} {low}");
         }
@@ -445,7 +448,7 @@ mod tests {
     #[test]
     fn the_centre_has_an_edge_and_no_bottom() {
         let hall = Address { side: 2, hall: 0, storey: 3 };
-        let mut solids = Solids::new(Style::Refined);
+        let mut solids = Solids::new(Style::Refined, Arc::default());
         let mut b = Body::standing(hall.place([5879.0, 0.1, 10.0]));
         for _ in 0..90 * 60 {
             if b.is_lost() {
@@ -459,7 +462,7 @@ mod tests {
     /// Walks up to the walls all over the depths and the street, where cracks would let bodies out.
     #[test]
     fn walls_have_no_cracks_at_their_feet() {
-        let mut solids = Solids::new(Style::Refined);
+        let mut solids = Solids::new(Style::Refined, Arc::default());
         for g in 1..14 {
             for (height, start) in [(-1290.0, 0.0), (0.5, 250.0)] {
                 if g == 8 && height > 0.0 {
@@ -488,7 +491,7 @@ mod tests {
     #[ignore = "a measurement, not a check"]
     fn cost() {
         let now = std::time::Instant::now();
-        let mut solids = Solids::new(Style::Refined);
+        let mut solids = Solids::new(Style::Refined, Arc::default());
         println!("shapes {:?}", now.elapsed());
         let mut b = at(1.4, 0.5, 14.0);
         let now = std::time::Instant::now();
