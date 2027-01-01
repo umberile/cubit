@@ -12,6 +12,8 @@ use crate::build::*;
 use crate::city::{self, Spot};
 use crate::measure::CELL;
 use crate::piece::{Piece, Shape};
+use crate::styles::cage::{self, Kit};
+use crate::styles::Style;
 use glam::{IVec3, Quat, Vec3};
 use Material::*;
 
@@ -97,6 +99,8 @@ pub fn build_cell(spot: &Spot, tier: u8, base: Vec3, out: &mut Vec<Piece>) {
     });
     if !city::is_outside(cell) {
         nave(&mut free_frame(spot, tier, base, out), cell, spot.cell, tier);
+        let kit = Kit { style: Style::Ossuary, iron: Tendon as u8, timber: Bone as u8, stone: Bone as u8, chain: None, wheel: None };
+        cage::build(spot, tier, base, out, &kit, 0);
     }
 }
 

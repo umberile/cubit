@@ -249,7 +249,7 @@ mod tests {
     #[test]
     fn every_face_has_the_signs_the_menu_uses() {
         for font in &Press::new().fonts {
-            for c in "abcxyz ABCXYZ 0123456789 %°×·.,-'()/".chars() {
+            for c in "abcxyz ABCXYZ 0123456789 %°×·.,:?-'()/".chars() {
                 assert!(c == ' ' || font.lookup_glyph_index(c) != 0, "{c} is missing");
             }
         }

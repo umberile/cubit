@@ -14,9 +14,10 @@ mod shot;
 mod solid;
 mod streamer;
 mod tour;
+mod travel;
 mod window;
 
-use cubit_world::{city::Address, Style};
+use cubit_world::{city::Address, stops::{Row, Stop}, Style};
 use settings::{Setting, Settings};
 
 const HELP: &str = "\
@@ -31,6 +32,10 @@ cubit
   cubit --hall S,H,T         in which hall that is. Side: 0 east, 1 north, 2 west, 3 south.
                              Hall: -46 to 46, with gates at -33, 0 and 33. Storey: 0 to 155.
                              Goes before --at
+  cubit --to S,L,H,G         start at a cage, and --at is then in its hall. Side and hall as above.
+                             Level: a storey, or -1 to -12 for a foundation. G: stadia inward.
+                             There is a cage at 128 and every 12 after it, or every 48 in the
+                             foundations, and at 1, 8 and every 12 after it in a hall with a gate
   cubit --fly                start flying instead of walking
   cubit --measure            go on the measuring tour, write log.txt, and close
   cubit --shot FILE.png      draw one picture without opening a window
@@ -62,6 +67,7 @@ fn run() -> Result<(), String> {
     let (mut flying, mut measure, mut menu) = (false, false, false);
     let mut settings = Settings::default();
     let mut hall = camera::EAST;
+    let mut to = None;
     let (mut gold, mut wounds) = (0, 1);
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -75,6 +81,7 @@ fn run() -> Result<(), String> {
                     .ok_or(format!("There is no view called {name}\n\n{HELP}"))?;
                 camera = camera::Camera::at_view(view);
                 flying = view > 0;
+                to = None;
             }
             "--style" => {
                 let name = value("a name")?;
@@ -107,6 +114,21 @@ fn run() -> Result<(), String> {
                     return Err(format!("{text} is not five numbers\n\n{HELP}"));
                 };
                 camera = camera::Camera::within(hall, [inward, height, across], [yaw as f32, pitch as f32]);
+                to = None;
+            }
+            "--to" => {
+                let text = value("four numbers, like 1,40,12,308")?;
+                let n: Vec<i32> = text.split(',').filter_map(|n| n.trim().parse().ok()).collect();
+                let &[side, level, number, g] = &n[..] else {
+                    return Err(format!("{text} is not four numbers\n\n{HELP}"));
+                };
+                let row = Row::of(side, level, number).ok_or(format!("There is no hall {number} on side {side} at level {level}\n\n{HELP}"))?;
+                let near = row.stop(row.index(g));
+                if near.g != g {
+                    return Err(format!("There is no cage {g} stadia inward in that hall. The nearest is at {}", near.g));
+                }
+                hall = near.address();
+                to = Some(near);
             }
             "--hall" => {
                 let text = value("three numbers, like 1,33,0")?;
@@ -116,6 +138,7 @@ fn run() -> Result<(), String> {
                 };
                 hall = Address { side, hall: number, storey };
                 camera = camera::Camera::within(hall, [1.4, body::EYE, 14.0], [-6.0, 9.0]);
+                to = None;
             }
             "--turning" => {
                 let text = value("degrees per second")?;
@@ -143,6 +166,11 @@ fn run() -> Result<(), String> {
             }
             _ => return Err(format!("Unknown option {arg}\n\n{HELP}")),
         }
+    }
+    // Once the style is known, because their grounds are not all alike.
+    if let Some(at) = to.and_then(|t: Stop| t.landing(style)) {
+        camera = camera::Camera { position: at + glam::DVec3::Y * body::EYE, yaw: 0.0, pitch: 0.0, ..camera };
+        flying = false;
     }
     match shot {
         Some(path) => {

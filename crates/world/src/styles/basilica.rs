@@ -13,6 +13,9 @@ use crate::city::{self, Spot};
 use crate::measure::CELL;
 use crate::piece::{Piece, Shape};
 use crate::rng::Rng;
+use crate::stops::stop_in;
+use crate::styles::cage::{self, Kit};
+use crate::styles::Style;
 use glam::{IVec3, Quat, Vec3};
 use Material::*;
 
@@ -50,9 +53,11 @@ pub fn build_cell(spot: &Spot, tier: u8, base: Vec3, out: &mut Vec<Piece>) {
             lower_wall(f, cell, tier);
         }
     });
-    for_floors(spot, tier, base, out, |f, _| floor(f, cell, tier));
+    for_floors(spot, tier, base, out, |f, _| floor(f, cell, stop_in(spot).is_some(), tier));
     if !city::is_outside(cell) {
         nave(&mut free_frame(spot, tier, base, out), cell, tier);
+        let kit = Kit { style: Style::Basilica, iron: Iron as u8, timber: Cable as u8, stone: Alabaster as u8, chain: None, wheel: None };
+        cage::build(spot, tier, base, out, &kit, 0);
     }
 }
 
@@ -375,7 +380,7 @@ fn outer_wall(f: &mut Frame, tier: u8) {
     }
 }
 
-fn floor(f: &mut Frame, cell: IVec3, tier: u8) {
+fn floor(f: &mut Frame, cell: IVec3, clear: bool, tier: u8) {
     if tier != 0 {
         return;
     }
@@ -384,7 +389,7 @@ fn floor(f: &mut Frame, cell: IVec3, tier: u8) {
         f.block(Gold, [0.0, 0.0, -4.9], [2.0, H, 5.0]);
     } else {
         f.block(Jasper, [0.0, 0.0, -10.0], [LAP, LAP, 8.0]);
-        for _ in 0..5 {
+        for _ in 0..if clear { 0 } else { 5 } {
             let w = f.rng.range(10.0, 34.0);
             let (u, v) = (f.rng.range(-H + w, H - w), f.rng.range(-H + w, H - w));
             let h = f.rng.range(6.0, 26.0);

@@ -14,6 +14,8 @@ use crate::city::{self, Spot};
 use crate::measure::CELL;
 use crate::piece::{Piece, Shape};
 use crate::rng::Rng;
+use crate::styles::cage::{self, Kit};
+use crate::styles::Style;
 use glam::{IVec3, Quat, Vec3};
 use Material::*;
 
@@ -126,6 +128,8 @@ fn monolith(g: i32, y: i32, side: u64) -> (f32, bool, bool) {
 
 pub fn build_cell(spot: &Spot, tier: u8, base: Vec3, out: &mut Vec<Piece>) {
     let cell = spot.local;
+    let kit = Kit { style: Style::Monolith, iron: Round as u8, timber: Stone as u8, stone: Stone as u8, chain: None, wheel: None };
+    cage::build(spot, tier, base, out, &kit, 0);
     if tier != 0 {
         return;
     }

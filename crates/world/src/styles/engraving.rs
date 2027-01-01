@@ -9,6 +9,9 @@ use crate::city::{self, is_open, Part, Spot};
 use crate::measure::CELL;
 use crate::piece::{Piece, Shape};
 use crate::rng::Rng;
+use crate::stops::stop_in;
+use crate::styles::cage::{self, Kit};
+use crate::styles::Style;
 use glam::{IVec3, Quat, Vec3};
 use Material::*;
 
@@ -92,6 +95,15 @@ pub fn build_cell(spot: &Spot, tier: u8, base: Vec3, out: &mut Vec<Piece>) {
         let mut f = free_frame(spot, tier, base, out);
         f.mark = if marked { 5 } else { 0 };
         nave(&mut f, spot, tier);
+        let kit = Kit {
+            style: Style::Engraving,
+            iron: Iron as u8,
+            timber: Timber as u8,
+            stone: Ashlar as u8,
+            chain: Some(CHAIN),
+            wheel: Some(WHEEL),
+        };
+        cage::build(spot, tier, base, out, &kit, if marked { 5 } else { 0 });
     }
 }
 
@@ -367,6 +379,10 @@ fn floor(f: &mut Frame, spot: &Spot, ceiling: bool, tier: u8) {
         f.block(Ashlar, [0.0, 0.0, -5.0], [LAP, LAP, 5.0]);
     } else {
         f.block(flesh, [0.0, 0.0, -10.0], [LAP, LAP, 8.0]);
+        if stop_in(spot).is_some() {
+            // Somebody has cleared the ground around the cage.
+            return;
+        }
         for _ in 0..5 {
             let w = f.rng.range(10.0, 34.0);
             let (u, v) = (f.rng.range(-H + w, H - w), f.rng.range(-H + w, H - w));

@@ -139,5 +139,9 @@ void main() {
     paper = mix(paper, vec3(1.0, 0.68, 0.22), 0.50 * glow);
     pigment += vec3(0.34, 0.17, 0.025) * glow;
 #endif
+    // Shut, they see nothing at all, not even gold or what is pale with distance.
+    float shut = smoothstep(0.85, 1.0, F.closed);
+    pigment = mix(pigment, INK, shut);
+    paper = mix(paper, INK, shut);
     outColor = vec4(toScreen(mix(paper, pigment, ink * 0.985)), 1.0);
 }
