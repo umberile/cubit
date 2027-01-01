@@ -31,10 +31,18 @@ void march(vec3 dir, float from, float to, float jitter, inout vec3 light, inout
     const int STEPS = 7;
     if (to <= from) return;
     float west = sat(-dir.x * 0.5 + 0.5);
-    vec3 bright = vec3(0.010, 0.018, 0.034);
-    bright += vec3(0.035, 0.07, 0.13) * pow(west, 14.0);
-    bright += vec3(0.34, 0.50, 0.70) * pow(west, 110.0);
-    bright += vec3(2.9, 3.0, 3.1) * pow(west, 1500.0);
+    // The heart of the city is a blade of light as tall as the nave, hottest at street level.
+    float aside = abs(dir.z) / max(-dir.x, 1e-3), above = max(dir.y, 0.0) / max(-dir.x, 1e-3);
+    float blade = dir.x < 0.0 ? exp(-above * 2.2) / (1.0 + pow(aside / (0.006 + 0.01 * above), 2.0)) : 0.0;
+    float halo = dir.x < 0.0 ? exp(-above * 4.0) / (1.0 + pow(aside / 0.07, 2.0)) : 0.0;
+    // It stands on the horizon. Below that the street has its own reflection of it.
+    float risen = exp(min(dir.y, 0.0) * 30.0);
+    blade *= risen;
+    halo *= risen;
+    vec3 bright = vec3(0.006, 0.009, 0.014);
+    bright += vec3(0.05, 0.065, 0.085) * pow(west, 14.0);
+    bright += vec3(1.20, 1.50, 1.80) * blade + vec3(0.20, 0.30, 0.42) * halo;
+    bright += vec3(2.9, 2.85, 2.75) * pow(west, 1800.0);
     float last = from;
     for (int i = 0; i < STEPS; i++) {
         float s = (float(i) + 1.0) / float(STEPS);
@@ -42,10 +50,10 @@ void march(vec3 dir, float from, float to, float jitter, inout vec3 light, inout
         float t = mix(last, next, jitter);
         float height = F.height + dir.y * t;
         float p = powerAt(height);
-        vec3 dim = vec3(0.013, 0.0026, 0.0022) + vec3(0.04, 0.05, 0.07) * exp(min(height, 0.0) / 90.0);
+        vec3 dim = vec3(0.011, 0.0012, 0.0010) + vec3(0.040, 0.036, 0.046) * exp(min(height, 0.0) / 90.0);
         // Light falls through the gaps on either side of the street, and the street casts a shadow.
         float off = abs(F.across + dir.z * t), blur = 12.0 - min(height, 0.0) * 0.12;
-        dim += vec3(0.050, 0.064, 0.090) * exp(min(height, 0.0) / 260.0)
+        dim += vec3(0.040, 0.046, 0.062) * exp(min(height, 0.0) / 260.0)
                * smoothstep(46.0 - blur * 0.4, 46.0 + blur, off) * smoothstep(243.0 + blur * 0.4, 243.0 - blur, off);
         float density = mix(1.0 / 1700.0, 1.0 / 5600.0, p) * insideAt(F.inward - dir.x * t);
         float keep = exp(-density * (next - last));
@@ -82,7 +90,7 @@ vec3 tonemap(vec3 x) {
     // Blacks stay black, and bright light turns white before its colour turns to neon.
     float peak = max(x.r, max(x.g, x.b));
     float mapped = peak * (1.0 + peak / 16.0) / (0.62 + peak);
-    mapped = pow(mapped, 1.16) * 1.12;   // deeper shadows
+    mapped = pow(mapped, 1.32) * 1.16;   // deeper shadows
     vec3 c = x * (mapped / max(peak, 1e-5));
     return mix(c, vec3(mapped), smoothstep(0.45, 1.15, mapped) * 0.85);
 }

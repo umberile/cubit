@@ -2,14 +2,16 @@
 //! 120 degrees, lit from within. The underlayer is the same crystal, dead.
 //!
 //! The nave is a space frame. Every bay repeats the same few angles: columns, struts that zigzag
-//! between column and wall, and gables of two struts that lean together over the street. Between
-//! the frames, the walls carry one large crystal growth per bay and storey, always mirrored across
-//! the nave, because nothing in a perfect city grows by accident. Below the street it did.
+//! between column and wall, and gables of two struts that lean together over the street. The walls
+//! are upright crystals packed like a honeycomb, which makes them folded, with light in the folds.
+//! In front of them stands one large growth per bay and storey. Both sides of the nave mirror each
+//! other, because nothing in a perfect city grows by accident. Below the street it did.
 
 use crate::build::*;
 use crate::city;
 use crate::measure::CELL;
 use crate::piece::{Piece, Shape};
+use crate::rng::Rng;
 use glam::{IVec3, Quat, Vec3};
 use Material::*;
 
@@ -21,7 +23,7 @@ enum Material {
     Quartz = 0,
     /// A vein of light inside other crystal.
     Vein = 1,
-    /// Great split faces, with light moving deep behind them.
+    /// The dark, polished crystal that walls are made of.
     Cleavage = 2,
     /// Terraced metal with a skin of colour.
     Bismuth = 3,
@@ -34,6 +36,8 @@ enum Material {
     Street = 7,
     /// Black needles that grew through the dead crystal.
     Needle = 8,
+    /// Wall crystal with the light of the city behind it. Lies at the bottom of every fold.
+    Glow = 9,
 }
 
 impl From<Material> for u8 {
@@ -62,6 +66,8 @@ const CLEAR_SPIRE: Shape = Shape(Shape::OWN + 8);
 const CLEAR_OCTA: Shape = Shape(Shape::OWN + 9);
 const CLEAR_SLAB: Shape = Shape(Shape::OWN + 10);
 
+/// The six corners of a hexagon, in order.
+const AROUND: [[f32; 2]; 6] = [[1.0, 0.0], [0.5, 0.866], [-0.5, 0.866], [-1.0, 0.0], [-0.5, -0.866], [0.5, -0.866]];
 /// Rise of a 60 degree slope over a run of one.
 const SLOPE: f32 = 1.732_050_8;
 /// Half the distance between the walls of the lower nave.
@@ -118,6 +124,8 @@ fn grow_out(f: &mut Frame, shape: Shape, m: Material, foot: Vec3, lean: Vec3, le
 struct Plot {
     /// 0, 1, 2 across the bay; 3 is the pier between bays.
     column: i32,
+    /// Whether columns are counted along local X (1) or against it (-1).
+    way: f32,
     /// 0, 1, 2 up the storey.
     row: i32,
     /// What grows here. The same on both sides of the nave.
@@ -126,13 +134,13 @@ struct Plot {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Growth {
-    /// A fan of spires on a shelf.
+    /// A fan of spires.
     Druse,
     /// A terraced hollow with a lamp in it.
     Geode,
     /// A triangular lattice in front of a lit recess.
     Trellis,
-    /// One calm split face.
+    /// Calm upright crystals, cut away in one great V.
     Plain,
 }
 
@@ -173,7 +181,9 @@ fn plot(cell: IVec3, side: u64) -> Plot {
     } else {
         [Growth::Druse, Growth::Plain][(bay + storey).rem_euclid(2) as usize]
     };
-    Plot { column: along, row, growth }
+    // Walls that face each other have opposite local axes, and arms of a crossing count outwards.
+    let against = (side % 2 == 1) != (side >= 2 && cell.z < -1);
+    Plot { column: along, way: if against { -1.0 } else { 1.0 }, row, growth }
 }
 
 fn upper_wall(f: &mut Frame, cell: IVec3, side: u64, tier: u8) {
@@ -184,60 +194,97 @@ fn upper_wall(f: &mut Frame, cell: IVec3, side: u64, tier: u8) {
         }
         return;
     }
-    let Plot { column, row, growth } = plot(cell, side);
-    let middle = column == 1 && row == 1;
-    if column == 3 {
-        pier(f, cell, tier);
+    if side < 2 {
+        // Both walls of the nave draw the same numbers, so one mirrors the other.
+        f.rng = Rng::at(IVec3::new(cell.x, cell.y, cell.z.abs()), 100 + tier as u64);
     }
-    if tier == 0 {
-        if growth != Growth::Geode || column == 3 {
-            // Things that grow thick get a recess, or they would fill the walkway. Not beside the
-            // gate, where the end wall would leave its side open.
-            let deep = column != 3 && city::inward(cell) > 1 && matches!(growth, Growth::Trellis | Growth::Druse);
-            let (back, depth) = if deep { (-30.0, 9.0) } else { (-19.0, 14.0) };
-            split_face(f, Cleavage, back, depth);
-        }
-        if row == 0 && cell.y > 0 {
-            f.put_rot(CLEAR_PRISM, Quartz, [0.0, -H, 8.0], [13.0, H, 13.0], LYING);
-            f.put_rot(PRISM, Quartz, [0.0, -H, 8.0], [4.0, H, 4.0], LYING);
-        }
+    let Plot { column, way, row, growth } = plot(cell, side);
+    let pier = column == 3;
+    if tier == 0 && (pier || growth != Growth::Geode) {
+        folds(f, way);
     }
-    if tier == 2 && cell.y == 0 && column == 3 {
+    if pier {
+        pipes(f, tier, way, |_| f32::MAX);
+    } else if growth == Growth::Plain {
+        // A great V, its sides as steep as a crystal's, with the light of the wall in it.
+        let (left, below) = ((column - 1) as f32 * CELL, row as f32 * CELL + H);
+        pipes(f, tier, way, |u| (left + u).abs() * SLOPE + 40.0 - below);
+    }
+    if row == 0 && cell.y > 0 {
+        shelf(f, tier);
+    }
+    if tier == 2 && cell.y == 0 && pier {
         doors(f);
     }
-    if middle {
+    if column == 1 && row == 1 {
         match growth {
             Growth::Druse => druse(f, tier),
             Growth::Geode => geode(f, tier),
             Growth::Trellis => trellis(f, tier),
-            Growth::Plain => plain(f, tier),
+            Growth::Plain => {}
         }
     }
 }
 
-/// The upright between two bays: a bundle of prisms that never stops.
-fn pier(f: &mut Frame, cell: IVec3, tier: u8) {
-    match tier {
+/// Upright crystals in a cell of wall. They are packed like a honeycomb: every
+/// other one stands further back by half its width, and all corners are 120 degrees.
+const FOLDS: usize = 4;
+const FOLD: f32 = CELL / FOLDS as f32;
+const FOLD_RADIUS: f32 = FOLD / 1.5;
+const FOLD_DEPTH: f32 = FOLD_RADIUS * SLOPE / 2.0;
+
+/// The back of a wall: folded crystal, with light in the folds.
+fn folds(f: &mut Frame, way: f32) {
+    const FRONT: f32 = -52.0;
+    for i in 0..FOLDS {
+        let u = ((i as f32 + 0.5) * FOLD - H) * way;
+        let (m, n) = if i % 2 == 0 { (Cleavage, FRONT) } else { (Glow, FRONT - FOLD_DEPTH) };
+        f.put(PRISM, m, [u, 0.0, n], [FOLD_RADIUS, H, FOLD_RADIUS]);
+    }
+    // Neighbouring cells need not fold alike. This closes what would be left open between them.
+    f.block(Cleavage, [0.0, 0.0, FRONT - 50.0], [LAP, LAP, 20.0]);
+}
+
+/// Crystals that stand in front of the folds, rising from the foot of a storey to a point. `height`
+/// gives where they end, seen from the middle of the cell, at a place along `way`.
+fn pipes(f: &mut Frame, tier: u8, way: f32, height: impl Fn(f32) -> f32) {
+    for i in 0..FOLDS {
+        let along = (i as f32 + 0.5) * FOLD - H;
+        let u = along * way;
+        let n = if i % 2 == 0 { -24.0 } else { -24.0 - FOLD_DEPTH / 2.0 };
+        let top = height(along);
+        if tier == 0 && top > -H {
+            if top >= H {
+                f.put(PRISM, Cleavage, [u, 0.0, n], [FOLD_RADIUS, H, FOLD_RADIUS]);
+            } else {
+                f.put(SPIRE, Cleavage, [u, (top - H) / 2.0, n], [FOLD_RADIUS, (top + H) / 2.0, FOLD_RADIUS]);
+            }
+        }
+        // A thread of light runs up the grooves of what never ends.
+        if tier == 1 && top >= H && i % 2 == 1 {
+            f.put(CLEAR_PRISM, Lit, [u, 0.0, n + FOLD_RADIUS * 0.95], [3.4, H, 3.4]);
+        }
+    }
+}
+
+/// A shelf at the foot of each storey, crusted with small crystals above and below.
+fn shelf(f: &mut Frame, tier: u8) {
+    let (count, len, n) = match tier {
         0 => {
-            f.put(CLEAR_PRISM, Lit, [0.0, 0.0, -6.0], [21.0, H, 21.0]);
-            f.put(PRISM, Quartz, [0.0, 0.0, -6.0], [7.0, H, 7.0]);
-            for s in [-1.0, 1.0] {
-                f.put(CLEAR_PRISM, Quartz, [s * 31.0, 0.0, 2.0], [12.0, H, 12.0]);
-                f.put(PRISM, Quartz, [s * 31.0, 0.0, 2.0], [3.5, H, 3.5]);
-            }
+            f.put(KEEL, Quartz, [0.0, -H - 5.0, -26.0], [LAP, 7.0, 32.0]);
+            return;
         }
-        1 => {
-            for s in [-1.0, 1.0] {
-                let top = f.rng.range(-20.0, H - 10.0);
-                let low = -H;
-                f.put(SPIRE, Quartz, [s * 62.0, (top + low) / 2.0, -4.0], [7.0, (top - low) / 2.0, 7.0]);
-                f.put(SPIRE, Quartz, [s * 20.0, (low + top * 0.4) / 2.0, 7.0], [5.0, (top * 0.4 - low) / 2.0, 5.0]);
-            }
-            if cell.y > 0 && cell.y % 3 == 0 {
-                f.put(PRISM, Quartz, [0.0, -H + 6.0, -6.0], [25.0, 4.0, 25.0]);
-            }
-        }
-        _ => {}
+        1 => (22, [9.0, 34.0], [-6.0, 4.0]),
+        _ => (60, [2.0, 8.0], [-2.0, 5.5]),
+    };
+    for _ in 0..count {
+        let len = f.rng.range(len[0], len[1]);
+        let down = if f.rng.chance(0.4) { -1.0 } else { 1.0 };
+        let foot = Vec3::new(f.rng.range(-H, H), -H - 1.0 + down, f.rng.range(n[0], n[1]));
+        let lean = Vec3::new(f.rng.range(-0.5, 0.5), down, f.rng.range(0.0, 0.5)).normalize();
+        let m = if f.rng.chance(0.25) { Lit } else { Quartz };
+        let thick = len * f.rng.range(0.09, 0.15);
+        grow_out(f, SPIRE, m, foot, lean, len, thick);
     }
 }
 
@@ -288,55 +335,48 @@ fn geode(f: &mut Frame, tier: u8) {
                 grow(f, PRISM, Lit, a, b, 4.5);
                 f.put(OCTA, Quartz, corner(i, 262.0, 4.0).into(), [26.0, 30.0, 26.0]);
             }
-            // Teeth around the rim, all pointing at the lamp.
+            // Teeth around the rim, all pointing at the lamp: a crown, the same on every side.
+            const TEETH: [f32; 9] = [46.0, 84.0, 60.0, 104.0, 132.0, 104.0, 60.0, 84.0, 46.0];
             for i in 0..6 {
                 let (a, b) = (corner(i, 1.0, 0.0), corner(i + 1, 1.0, 0.0));
-                for j in 0..8 {
-                    let t = (j as f32 + f.rng.range(0.2, 0.8)) / 8.0;
-                    let foot = (a + (b - a) * t) * 258.0 + Vec3::Z * f.rng.range(-16.0, 4.0);
-                    let lean = (Vec3::new(-foot.x, -foot.y, 0.0) / 258.0 + Vec3::Z * f.rng.range(-0.05, 0.5)).normalize();
-                    let len = f.rng.range(34.0, 105.0);
-                    let thick = len * f.rng.range(0.08, 0.13);
-                    let (shape, m) = [(SPIRE, Quartz), (CLEAR_SPIRE, Quartz), (CLEAR_SPIRE, Lit)][j % 3];
-                    grow_out(f, shape, m, foot, lean, len, thick);
+                for (j, len) in TEETH.into_iter().enumerate() {
+                    let t = (j as f32 + 0.5) / TEETH.len() as f32;
+                    let foot = (a + (b - a) * t) * 262.0 - Vec3::Z * 6.0;
+                    let lean = (Vec3::new(-foot.x, -foot.y, 0.0) / 262.0 + Vec3::Z * 0.22).normalize();
+                    let (shape, m) = if j % 2 == 0 { (CLEAR_SPIRE, Lit) } else { (SPIRE, Quartz) };
+                    grow_out(f, shape, m, foot, lean, len, len * 0.09);
                 }
             }
-            // Where four hollows meet, a burst of spires covers the seam.
+            // Where four hollows meet, a fan of spires covers the seam.
             for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                let root = Vec3::new(x * (HALF - 24.0), y * (HALF - 24.0), -6.0);
+                let root = Vec3::new(x * (HALF - 22.0), y * (HALF - 22.0), -14.0);
+                f.put(OCTA, Quartz, root.into(), [22.0, 26.0, 22.0]);
                 for k in 0..7 {
                     // The lowest corners stand over the walkway: nothing there may point down.
-                    let least = if y < 0.0 { 0.25 } else { -0.5 };
-                    let away = Vec3::new(-x * f.rng.range(-0.5, 1.2), -y * f.rng.range(least, 1.2), f.rng.range(0.25, 0.9));
-                    let len = f.rng.range(40.0, 105.0);
-                    let (shape, m) = if k < 2 { (CLEAR_SPIRE, Lit) } else { (SPIRE, Quartz) };
-                    let thick = len * f.rng.range(0.08, 0.13);
-                    grow_out(f, shape, m, root, away.normalize(), len, thick);
+                    let t = if y < 0.0 { k as f32 / 6.0 } else { k as f32 / 3.0 - 1.0 };
+                    let lean = Vec3::new(-x * (1.0 - t.abs()), -y * t, 0.35).normalize();
+                    let (shape, m, len) = if k % 2 == 1 { (CLEAR_SPIRE, Lit, 120.0) } else { (SPIRE, Quartz, 84.0) };
+                    grow_out(f, shape, m, root, lean, len, len * 0.1);
                 }
             }
             f.put(CLEAR_OCTA, Lit, [0.0, 0.0, -34.0], [52.0, 78.0, 52.0]);
             f.put(OCTA, Vein, [0.0, 0.0, -34.0], [15.0, 30.0, 15.0]);
         }
         1 => {
-            // Crystals stand on the steps in clumps, and lean towards the light.
+            // Crystals stand on the steps in rows, and lean towards the light.
             for i in 0..6 {
                 let (a, b) = (corner(i, 1.0, 0.0), corner(i + 1, 1.0, 0.0));
-                for j in 0..5 {
-                    let t = (j as f32 + f.rng.range(0.2, 0.8)) / 5.0;
+                for step in 0..4 {
                     // The middle of a step: how far out it is, and how deep.
-                    let step = f.rng.below(4) as f32;
-                    let r = HALF * 0.94 * (1.0 - (step + 0.5) / 8.5);
-                    let n = -4.0 - 108.0 * (step + 1.0) / 7.0;
-                    let root = (a + (b - a) * t) * r + Vec3::Z * (n - 2.0);
-                    let inward = Vec3::new(-root.x, -root.y, 0.0) / r;
-                    for k in 0..7 {
-                        let spread = Vec3::new(f.rng.range(-1.0, 1.0), f.rng.range(-1.0, 1.0), 0.0) * 0.7;
-                        let lean = (inward * 0.45 + Vec3::Z + spread).normalize();
-                        let len = if k == 0 { f.rng.range(48.0, 74.0) } else { f.rng.range(16.0, 42.0) };
-                        let thick = len * f.rng.range(0.09, 0.15);
-                        let foot = root + spread * 9.0;
-                        let (shape, m) = if k == 0 { (CLEAR_SPIRE, Lit) } else { (SPIRE, Quartz) };
-                        grow_out(f, shape, m, foot, lean, len, thick);
+                    let r = HALF * 0.94 * (1.0 - (step as f32 + 0.5) / 8.5);
+                    let n = -4.0 - 108.0 * (step as f32 + 1.0) / 7.0;
+                    let count = 9 - step;
+                    for j in 0..count {
+                        let t = (j as f32 + 0.5) / count as f32;
+                        let foot = (a + (b - a) * t) * r + Vec3::Z * (n - 2.0);
+                        let lean = (Vec3::new(-foot.x, -foot.y, 0.0) / r * 0.5 + Vec3::Z).normalize();
+                        let len = if j % 2 == step % 2 { 34.0 } else { 20.0 };
+                        grow_out(f, SPIRE, if j % 2 == 0 { Lit } else { Quartz }, foot, lean, len, len * 0.13);
                     }
                 }
             }
@@ -399,13 +439,6 @@ fn trellis(f: &mut Frame, tier: u8) {
     }
 }
 
-/// Almost nothing: one great face, and a seam.
-fn plain(f: &mut Frame, tier: u8) {
-    if tier == 0 {
-        f.put(RELIEF, Cleavage, [0.0, 0.0, -6.0], [1.5 * CELL - 24.0, 1.5 * CELL - 6.0, 26.0]);
-    }
-}
-
 /// A six-sided door on either side of a pier, a little too tall for anyone who lived here.
 fn doors(f: &mut Frame) {
     for u in [-46.5, 46.5] {
@@ -424,8 +457,8 @@ fn doors(f: &mut Frame) {
 fn lower_wall(f: &mut Frame, cell: IVec3, tier: u8) {
     match tier {
         0 => {
-            split_face(f, Jasper, -10.0, 20.0);
-            for _ in 0..6 {
+            cliff(f, cell.y == -1);
+            for _ in 0..3 {
                 let r = f.rng.range(9.0, 24.0);
                 let len = f.rng.range(60.0, 150.0);
                 let highest = if cell.y == -1 { -60.0 } else { H };
@@ -474,6 +507,33 @@ fn lower_wall(f: &mut Frame, cell: IVec3, tier: u8) {
     }
 }
 
+/// Folds like those of the upper walls, but dead: some crystals broke off, and lie further out. The
+/// highest stop a little short, or they would show through the street, and nothing there may stand
+/// out further than the walkway.
+fn cliff(f: &mut Frame, highest: bool) {
+    const FRONT: f32 = -32.0;
+    let top = if highest { H - 6.0 } else { H };
+    let (middle, half) = ((top - H) / 2.0, (top + H) / 2.0);
+    for i in 0..FOLDS {
+        let u = (i as f32 + 0.5) * FOLD - H;
+        let n = FRONT - (i % 2) as f32 * FOLD_DEPTH;
+        f.put(PRISM, Jasper, [u, middle, n], [FOLD_RADIUS, half, FOLD_RADIUS]);
+        if !highest && f.rng.chance(0.6) {
+            let (low, high) = (f.rng.range(-H, 0.0), f.rng.range(10.0, H));
+            let shape = if f.rng.chance(0.3) { SPIRE } else { PRISM };
+            let out = n + f.rng.range(8.0, 28.0);
+            f.put(shape, Jasper, [u, (low + high) / 2.0, out], [FOLD_RADIUS, (high - low) / 2.0, FOLD_RADIUS]);
+        }
+    }
+    f.block(Jasper, [0.0, middle, FRONT - 54.0], [LAP, half, 20.0]);
+    if f.rng.chance(0.3) {
+        // A vein in a groove, not quite out.
+        let u = (f.rng.below(2) as f32 * 2.0 + 1.5) * FOLD - H;
+        let (at, half) = (f.rng.range(-14.0, 14.0), f.rng.range(61.0, 72.0));
+        f.put(PRISM, Ember, [u, at, FRONT + 1.0], [0.9, half, 0.9]);
+    }
+}
+
 /// Like `grow`, but nothing dead comes up through the walkway.
 fn grow_below(f: &mut Frame, cell: IVec3, shape: Shape, m: Material, a: Vec3, b: Vec3, radius: f32) {
     if cell.y < -1 || b.y + radius < H - 24.0 {
@@ -496,21 +556,63 @@ fn needles(f: &mut Frame, cell: IVec3, count: u32, length: f32, radius: f32) {
 // Outside: the wall of jasper, seen by nobody.
 
 fn outer_wall(f: &mut Frame, cell: IVec3, tier: u8) {
-    let (row, column) = (cell.y.rem_euclid(3), (cell.z + 1).rem_euclid(3));
-    if tier == 0 {
-        split_face(f, Jasper, -10.0, 9.0);
-        if (row, column) == (1, 1) {
-            let flip = if f.rng.chance(0.5) { Quat::IDENTITY } else { Quat::from_xyzw(0.0, 0.0, 1.0, 0.0) };
-            f.put_rot(RELIEF, Jasper, [0.0, 0.0, 0.0], [1.5 * CELL - 20.0, 1.5 * CELL - 20.0, 40.0], flip);
+    if tier != 0 {
+        return;
+    }
+    // Here the crystals lie with their ends towards you: a honeycomb that runs on for the whole
+    // face of the city, each end at its own depth. Rows do not fit a whole number of times into a
+    // cell, so every cell takes those whose middle is in it.
+    const BACK: f32 = -70.0;
+    const ROW: f64 = FOLD_DEPTH as f64 * 2.0;
+    let under_gate = cell.y == -1 && cell.z.abs() <= 1;
+    if under_gate {
+        // The sill. Upright ends would stand in the street.
+        f.put_rot(PRISM, Jasper, [0.0, H - 34.0, -38.0], [31.0, LAP, 31.0], LYING);
+    }
+    for i in 0..FOLDS {
+        let u = (i as f32 + 0.5) * FOLD - H;
+        let shift = (i % 2) as f64 * 0.5;
+        let foot = cell.y as f64 * CELL as f64;
+        let first = (foot / ROW - shift).ceil() as i32;
+        let last = ((foot + CELL as f64) / ROW - shift).ceil() as i32;
+        for row in first..last {
+            let y = ((row as f64 + shift) * ROW - foot) as f32 - H;
+            if under_gate && y + FOLD_DEPTH > H - 4.0 {
+                continue;
+            }
+            // Terraces many crystals wide, and a little disorder within them.
+            let (wide, tall) = (cell.z as f32 + u / CELL, cell.y as f32 + y / CELL);
+            // Never so deep that the inner face of the wall would show.
+            let hills = 95.0 * terrain(wide / 2.6, tall / 2.6) + 40.0 * terrain(wide * 1.3 + 90.0, tall * 1.3);
+            // Level around the gate, where living crystal has pushed through.
+            let from_gate = (wide * wide + (tall - 1.0) * (tall - 1.0)).sqrt();
+            let end = hills * ((from_gate - 2.0) / 2.5).clamp(0.0, 1.0) + f.rng.range(0.0, 14.0) - 54.0;
+            let shape = if f.rng.chance(0.05) { SPIRE } else { PRISM };
+            let end = if shape == SPIRE { end + 50.0 } else { end };
+            let half = (end - BACK) / 2.0;
+            f.put_rot(shape, Jasper, [u, y, end - half], [FOLD_RADIUS, half, FOLD_RADIUS], OUTWARD);
         }
     }
+}
+
+/// Smooth random hills, 0 to 1, with one value per unit.
+fn terrain(x: f32, y: f32) -> f32 {
+    let (x0, y0) = (x.floor(), y.floor());
+    let ease = |t: f32| t * t * (3.0 - 2.0 * t);
+    let (tx, ty) = (ease(x - x0), ease(y - y0));
+    let at = |dx: i32, dy: i32| Rng::at(IVec3::new(0, y0 as i32 + dy, x0 as i32 + dx), 900).unit();
+    let low = at(0, 0) + (at(1, 0) - at(0, 0)) * tx;
+    let high = at(0, 1) + (at(1, 1) - at(0, 1)) * tx;
+    low + (high - low) * ty
 }
 
 fn floor(f: &mut Frame, cell: IVec3, ceiling: bool, tier: u8) {
     let m = if cell.y >= 0 { Cleavage } else { Jasper };
     match tier {
         0 => {
-            split_face(f, m, -12.0, 11.0);
+            // High enough to cover the ends of the crystals in the walls below; but in the gate, low
+            // enough to leave the street on top.
+            split_face(f, m, if city::inward(cell) == 0 { -12.0 } else { 9.0 }, 8.0);
             if ceiling || city::inward(cell) == 0 {
                 return;
             }
@@ -518,14 +620,14 @@ fn floor(f: &mut Frame, cell: IVec3, ceiling: bool, tier: u8) {
             for _ in 0..5 {
                 let r = f.rng.range(6.0, 18.0);
                 let len = r * f.rng.range(4.0, 9.0);
-                let at = [f.rng.range(-H, H), f.rng.range(-H, H), len / 2.0 - 12.0];
+                let at = [f.rng.range(-70.0, 70.0), f.rng.range(-70.0, 70.0), len / 2.0 - 4.0];
                 f.put_rot(SPIRE, m, at, [r, len / 2.0, r], OUTWARD);
             }
         }
         1 if cell.y < 0 => {
             for _ in 0..10 {
                 let r = f.rng.range(2.0, 7.0);
-                let foot = Vec3::new(f.rng.range(-H, H), f.rng.range(-H, H), -8.0);
+                let foot = Vec3::new(f.rng.range(-H, H), f.rng.range(-H, H), 2.0);
                 let lean = Vec3::new(f.rng.range(-0.8, 0.8), f.rng.range(0.05, 0.8), 1.0).normalize();
                 let len = r * f.rng.range(5.0, 10.0);
                 grow(f, SPIRE, m, foot, foot + lean * len, r);
@@ -542,6 +644,9 @@ fn nave(f: &mut Frame, cell: IVec3, tier: u8) {
     if city::inward(cell) == 0 {
         if cell.y == 0 && cell.z == 0 {
             gate(f, tier);
+            // The street runs out through it, to the very edge. It is built from the cell below.
+            f.origin.y -= CELL;
+            street(f, tier);
         }
         return;
     }
@@ -642,10 +747,20 @@ fn column(f: &mut Frame, cell: IVec3, tier: u8) {
     let living = cell.y >= 0;
     match tier {
         0 if living => {
-            f.put(CLEAR_PRISM, Lit, [0.0, 0.0, z], [21.0, H, 21.0]);
-            // Three strands rather than one: every facet shows them in a different order.
-            for (x, dz, r) in [(3.0, 1.0, 0.42), (-4.0, 5.0, 0.25), (-1.0, -6.0, 0.3)] {
-                f.put(PRISM, Vein, [x, 0.0, z + dz], [r, H, r]);
+            // A clear shaft with a thread of light in it, and six more packed around it. Every
+            // storey or so one of them ends in a point, and the next begins.
+            f.put(CLEAR_PRISM, Lit, [0.0, 0.0, z], [9.0, H, 9.0]);
+            f.put(PRISM, Vein, [0.0, 0.0, z], [0.5, H, 0.5]);
+            for (i, [dx, dz]) in AROUND.into_iter().enumerate() {
+                let (x, dz) = (dx * 14.0, z + dz * 14.0);
+                let (shape, m) = [(CLEAR_PRISM, Lit), (PRISM, Quartz)][i % 2];
+                if (cell.y + i as i32 * 2) % 5 == 4 {
+                    let tip = if i % 2 == 0 { CLEAR_SPIRE } else { SPIRE };
+                    f.put(tip, m, [x, -20.0, dz], [6.4, H - 20.0, 6.4]);
+                    f.put(tip, Lit, [x * 1.35, 30.0, z + (dz - z) * 1.35], [3.2, H, 3.2]);
+                } else {
+                    f.put(shape, m, [x, 0.0, dz], [6.4, H, 6.4]);
+                }
             }
             if cell.y == 0 {
                 crust(f, z);
@@ -666,7 +781,7 @@ fn column(f: &mut Frame, cell: IVec3, tier: u8) {
             for _ in 0..16 {
                 let (dx, dz) = (f.rng.range(-1.0, 1.0), f.rng.range(-1.0, 1.0));
                 let lean = Vec3::new(dx, f.rng.range(1.1, 2.4), dz).normalize();
-                let foot = Vec3::new(dx * 30.0, -H - 10.0, z + dz * 30.0);
+                let foot = Vec3::new(dx * 20.0, -H - 10.0, z + dz * 20.0);
                 let len = f.rng.range(22.0, 50.0);
                 let shape = if f.rng.chance(0.6) { CLEAR_SPIRE } else { SPIRE };
                 grow(f, shape, Quartz, foot, foot + lean * len, len * 0.08);
@@ -676,11 +791,11 @@ fn column(f: &mut Frame, cell: IVec3, tier: u8) {
     }
 }
 
-/// Spires around the foot of a column, leaning away from it.
+/// Where a living column stands on a dead one: a plinth, and spires leaning away from it.
 fn crust(f: &mut Frame, z: f32) {
-    const AROUND: [[f32; 2]; 6] = [[1.0, 0.0], [0.5, 0.866], [-0.5, 0.866], [-1.0, 0.0], [-0.5, -0.866], [0.5, -0.866]];
+    f.put(PRISM, Jasper, [0.0, -H - 20.0, z], [35.0, 15.0, 35.0]);
     for (i, [dx, dz]) in AROUND.into_iter().enumerate() {
-        let foot = Vec3::new(dx * 22.0, -H - 24.0, z + dz * 22.0);
+        let foot = Vec3::new(dx * 20.0, -H - 20.0, z + dz * 20.0);
         let lean = Vec3::new(dx * 0.34, 1.0, dz * 0.34).normalize();
         let (len, r) = if i % 2 == 0 { (84.0, 6.5) } else { (58.0, 5.0) };
         grow(f, CLEAR_SPIRE, Quartz, foot, foot + lean * len, r);
@@ -777,22 +892,26 @@ fn gate(f: &mut Frame, tier: u8) {
 /// The gate seen from outside: an aureole of crystal that broke out through the jasper around the
 /// only opening. Six long spires, where the corners of a hexagon are, and a crowd between them.
 fn aureole(f: &mut Frame) {
-    const CORNERS: [[f32; 2]; 6] = [[1.0, 0.0], [0.5, 0.866], [-0.5, 0.866], [-1.0, 0.0], [-0.5, -0.866], [0.5, -0.866]];
-    let corner = |i: usize| Vec3::new(0.0, CORNERS[i % 6][1], CORNERS[i % 6][0]);
-    let middle = Vec3::new(H - 20.0, 1.5 * CELL - H, 0.0);
+    let corner = |i: usize| Vec3::new(0.0, AROUND[i % 6][1], AROUND[i % 6][0]);
+    let middle = Vec3::new(H - 24.0, 1.5 * CELL - H, 0.0);
+    // The opening is a square, so its corners reach further than the hexagon around it, and no root
+    // may show above the street.
+    let clear = |way: Vec3| (1.5 * CELL + 75.0) / way.y.abs().max(way.z.abs());
     for i in 0..6 {
         let (way, next) = (corner(i), corner(i + 1));
-        grow_out(f, CLEAR_SPIRE, Lit, middle + way * 330.0, (way + Vec3::X * 0.16).normalize(), 900.0, 42.0);
-        grow_out(f, PRISM, Vein, middle + way * 330.0, (way + Vec3::X * 0.16).normalize(), 700.0, 3.0);
+        let (foot, lean) = (middle + way * clear(way), (way + Vec3::X * 0.16).normalize());
+        grow_out(f, CLEAR_SPIRE, Lit, foot, lean, 900.0, 42.0);
+        grow_out(f, PRISM, Vein, foot, lean, 700.0, 3.0);
         for j in 0..16 {
             let t = (j as f32 + f.rng.range(0.1, 0.9)) / 16.0;
             // Shorter towards the middle of each side, which keeps six points in the outline.
             let waist = (2.0 * t - 1.0).abs();
-            let foot = middle + (way + (next - way) * t) * f.rng.range(318.0, 400.0);
-            let lean = (way + (next - way) * t).normalize() + Vec3::X * f.rng.range(0.1, 0.75);
+            let side = way + (next - way) * t;
+            let foot = middle + side * f.rng.range(318.0, 400.0).max(clear(side));
+            let lean = side.normalize() + Vec3::X * f.rng.range(0.1, 0.75);
             let len = (130.0 + 400.0 * waist) * f.rng.range(0.5, 1.15);
             let thick = len * f.rng.range(0.055, 0.1);
-            let (shape, m) = [(SPIRE, Lit), (CLEAR_SPIRE, Lit), (SPIRE, Quartz)][j % 3];
+            let (shape, m) = [(SPIRE, Lit), (CLEAR_SPIRE, Lit)][j % 2];
             grow_out(f, shape, m, foot, lean.normalize(), len, thick);
         }
     }

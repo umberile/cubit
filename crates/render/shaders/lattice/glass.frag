@@ -22,10 +22,12 @@ vec3 through(vec3 from, vec3 dir, float reach, vec3 sky) {
     vec2 room = smoothstep(vec2(0.0), vec2(0.14), 0.5 - abs(here - 0.5));
     there *= min(1.0, 0.16 / max(length(there), 1e-5)) * room.x * room.y;
     vec2 uv = clamp(here + there, 0.002, 0.998);
+    // Never far apart, or a strong bend would tear the picture into red, green and blue confetti.
+    vec2 split = there * min(0.022, 0.0035 / max(length(there), 1e-5));
     vec3 c;
-    c.r = textureLod(behindColor, clamp(here + there * 0.965, 0.002, 0.998), 0.0).r;
+    c.r = textureLod(behindColor, clamp(uv - split, 0.002, 0.998), 0.0).r;
     c.g = textureLod(behindColor, uv, 0.0).g;
-    c.b = textureLod(behindColor, clamp(here + there * 1.04, 0.002, 0.998), 0.0).b;
+    c.b = textureLod(behindColor, clamp(uv + split, 0.002, 0.998), 0.0).b;
     return textureLod(behindDepth, uv, 0.0).r > 0.0 ? c : sky;
 }
 
@@ -57,10 +59,14 @@ vec3 mirrored(vec3 pos, vec3 dir, vec3 sky) {
         vec2 uv = at.xy;
         // If the ray only slipped behind something, it did not really meet it.
         float gap = at.z - F.near / max(textureLod(behindDepth, uv, 0.0).r, 1e-9);
-        float met = 1.0 - smoothstep(0.5 + 0.02 * at.z, 1.5 + 0.04 * at.z, abs(gap));
+        float sure = 1.0 - smoothstep(0.5 + 0.02 * at.z, 1.5 + 0.04 * at.z, abs(gap));
         vec2 rim = smoothstep(vec2(0.5), vec2(0.42), abs(uv - 0.5));
         // The picture has no air in it yet, and distant things must not stay clear in the mirror.
-        sky = mix(sky, textureLod(behindColor, uv, 0.0).rgb, rim.x * rim.y * met * exp(-hit / 3500.0));
+        // Threads of light (they have alpha 1) are thinner than the steps and would arrive as dots.
+        vec4 met = textureLod(behindColor, uv, 0.0);
+        sure *= 1.0 - smoothstep(0.6, 0.9, met.a);
+        met.rgb *= min(1.0, 0.9 / max(max(met.r, met.g), max(met.b, 1e-3)));
+        sky = mix(sky, met.rgb, rim.x * rim.y * sure * exp(-hit / 3500.0));
     }
     return sky;
 }
@@ -119,32 +125,32 @@ void main() {
         color = mix(color, sky, shine);
     } else {
         bool dead = material == JASPER;
-        vec3 exitFacet, secondFacet;
         float size = inHalf.x;
-        ray = normalize(ray + vec3(0.0, 0.02 * growthLines(inLocal.y, seed, pixel) * smoothstep(0.02, 0.2, pixel), 0.0));
-        into = toWorld(turn, ray);
-        float len = leaves(shape, inLocal, ray, exitFacet);
-        vec3 away = inLocal + ray * len;
-        vec3 outward = refract(ray, -exitFacet, 1.55);
-        bool trapped = dot(outward, outward) < 0.1;
-        vec3 bounced = reflect(ray, exitFacet);
-        float more = leaves(shape, away - exitFacet * size * 0.01, bounced, secondFacet);
-
-        vec3 tint = dead ? pow(vec3(0.60, 0.13, 0.09), vec3(0.3 + len / size * 0.55))
-                         : pow(gem, vec3(len / size * (material == LIT ? 0.42 : 0.16)));
+        vec3 rough = unevenness(inLocal, seed, pixel);
+        ray = normalize(ray + 0.045 * rough);
+        vec3 inward = toWorld(turn, ray);
+        Path way = pathThrough(shape, ray);
+        vec3 outward = refract(ray, -way.facet, 1.55);
         // A ray caught by total reflection leaves through the facet after next.
-        vec3 dir = toWorld(turn, trapped ? bounced : outward);
-        vec3 from = inPos + into * len + (trapped ? dir * more : vec3(0.0));
-        vec3 seen = through(from, dir, size * 3.0, hall(dir, gem, height, along, 0.3));
-        color = seen * tint * (trapped ? 0.8 : 1.0);
+        bool trapped = dot(outward, outward) < 0.1;
+        vec3 dir = toWorld(turn, trapped ? way.bounced : outward);
+        vec3 from = inPos + inward * way.len + (trapped ? dir * way.more : vec3(0.0));
+        float thick = way.len / size;
+        vec3 tint = dead ? pow(vec3(0.60, 0.13, 0.09), vec3(0.3 + thick * 0.55))
+                         : pow(gem, vec3(0.04 + thick * (material == LIT ? 0.55 : 0.36)));
+        // The heart is too bright to be let through whole.
+        vec3 around = min(hallInFacet(dir, gem, height, along, 0.2), vec3(0.8));
+        color = mix(through(from, dir, size * 3.0, around), around, trapped ? 0.6 : 0.25) * tint;
+        float lines = striae(inLocal + ray * way.len * 0.4, seed, pixel);
+        color *= mix(1.0, lines, 0.6);
 
-        float lit = (dead ? 0.0 : material == LIT ? 1.0 : 0.35) * power;
-        float core = nearVein(inLocal, ray, len, size * 0.32);
-        float echo = nearVein(away, bounced, more, size * 0.12);
-        color += vein * lit * (core * mix(gem, vec3(1.0), 0.25) * 0.42 + echo * 0.9 * tint);
-        color += (dead ? vec3(1.0, 0.3, 0.2) * hall(vec3(0.0, 1.0, 0.0), gem, height, along, 1.0) : vein * (0.05 + 0.3 * lit)) * tint * veils(inLocal, ray, len, seed, pixel);
-        color = mix(color, sky, shine);
-        vec3 rim = hall(reflect(-V, normalize(N + V * 0.4)), gem, height, along, 0.5) * 2.5 + vein * lit * 0.25;
+        float lit = (dead ? 0.0 : material == LIT ? 1.3 : 0.20) * power;
+        color += vein * livingLight(shape, way, gem, lit) * lines;
+        color += vein * lit * nearVein(way.away, way.bounced, way.more, size * 0.10) * 0.8 * tint;
+        vec3 caught = dead ? vec3(1.0, 0.3, 0.2) * hall(vec3(0.0, 1.0, 0.0), gem, height, along, 1.0) : around + vein * 0.2 * lit;
+        color += caught * tint * veils(inLocal, ray, way.len, seed, pixel);
+        color = mix(color, hallInFacet(normalize(reflected + 0.07 * rough), gem, height, along, 0.0), shine);
+        vec3 rim = hall(reflect(-V, normalize(N + V * 0.4)), gem, height, along, 0.5) * 2.4 + vein * (0.06 * power + 0.35 * lit);
         color += rim * edgeLine(shape, pixel);
     }
 
