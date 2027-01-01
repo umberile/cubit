@@ -1,21 +1,28 @@
 //! Pictures without a window: for checking changes, and for machines with no screen.
 
-use crate::{camera::Camera, lamp, streamer::Streamer, window::EXPOSURE, window::FOV_Y};
-use cubit_render::{Hands, Renderer, View};
+use crate::{camera::Camera, lamp, menu::Menu, settings::Settings, streamer::Streamer, window::EXPOSURE, window::FOV_Y};
+use cubit_render::{Hands, Page, Renderer, View};
 use cubit_world::Style;
 use std::{fs::File, io::BufWriter, time::Duration};
 
-/// `turning` draws the picture as if the camera were turning that many radians per second.
-pub fn take(
-    path: &str,
-    (width, height): (u32, u32),
-    camera: Camera,
-    style: Style,
-    lamp: bool,
-    turning: f32,
-    hands: Option<Hands>,
-) -> Result<(), String> {
+pub struct Shot<'a> {
+    pub path: &'a str,
+    pub size: (u32, u32),
+    pub camera: Camera,
+    pub style: Style,
+    pub lamp: bool,
+    /// As if the camera were turning that many radians per second.
+    pub turning: f32,
+    pub hands: Option<Hands>,
+    /// With the menu open.
+    pub menu: bool,
+    pub settings: Settings,
+}
+
+pub fn take(shot: Shot) -> Result<(), String> {
+    let Shot { path, size: (width, height), camera, style, lamp, turning, hands, menu, settings } = shot;
     let mut renderer = Renderer::offscreen(width, height)?;
+    renderer.set_resolution(settings.resolution());
     let mut streamer = Streamer::new(style);
     // Look away while loading, so that waiting for uploads costs almost nothing to draw.
     let away = View {
@@ -24,7 +31,7 @@ pub fn take(
         forward: glam::Vec3::new(0.01, 1.0, 0.0),
         fov_y: 0.1,
         time: 3.0,
-        exposure: EXPOSURE,
+        exposure: EXPOSURE * settings.exposure(),
         lamp: lamp.then(|| lamp::still(camera.forward())),
         turn: glam::Vec3::Y * turning,
         velocity: glam::Vec3::ZERO,
@@ -39,10 +46,11 @@ pub fn take(
         if renderer.is_settled() {
             std::thread::sleep(Duration::from_millis(2));
         } else {
-            renderer.render(&away)?;
+            renderer.render(&away, &Page::default())?;
         }
     }
-    renderer.render(&View { position: camera.position, forward: camera.forward(), fov_y: FOV_Y, hands, ..away })?;
+    let page = if menu { Menu::new([-1.0; 2]).page(&settings, [width as f32, height as f32]) } else { Page::default() };
+    renderer.render(&View { position: camera.position, forward: camera.forward(), fov_y: FOV_Y, hands, ..away }, &page)?;
     let pixels = renderer.capture().expect("offscreen renderers can be captured");
 
     let fail = |e: &dyn std::fmt::Display| format!("Could not write {path}: {e}");

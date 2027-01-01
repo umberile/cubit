@@ -5,15 +5,17 @@ use crate::camera::{Camera, Motion, VIEWS};
 use crate::ears::Ears;
 use crate::lamp;
 use crate::log::{self, Tally};
+use crate::menu::{self, Act, Menu};
 use crate::player::{Event, Player};
+use crate::settings::{Setting, Settings};
+use crate::solid::Solids;
 use crate::{shot::summary, streamer::Streamer, tour::Tour};
-use cubit_render::{Renderer, View};
+use cubit_render::{Page, Renderer, View};
 use cubit_sound::Cue;
 use cubit_world::{measure::HALF_CITY, Style, STADION};
 use glam::Vec3;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
-use crate::solid::Solids;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -22,6 +24,7 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
+/// For pictures without a window. In the game it is a setting.
 pub const FOV_Y: f32 = 1.13; // 65 degrees
 pub const EXPOSURE: f32 = 1.0;
 
@@ -48,6 +51,15 @@ struct App {
     lamp: bool,
     carried: lamp::Carried,
     ears: Ears,
+    settings: Settings,
+    /// As they are in the file.
+    saved: Settings,
+    /// While it is open, the game stands still.
+    menu: Option<Menu>,
+    cursor: [f32; 2],
+    /// Seconds of game.
+    time: f64,
+    quit: bool,
     tour: Option<Tour>,
     /// Close when the tour is over.
     measure: bool,
@@ -63,7 +75,6 @@ struct App {
     leaks: u32,
     held: HashSet<KeyCode>,
     captured: bool,
-    start: Instant,
     last: Instant,
     titled: Instant,
     frames: u32,
@@ -73,6 +84,7 @@ struct App {
 /// Everything the command line can choose.
 pub struct Start {
     pub camera: Camera,
+    pub settings: Settings,
     pub style: Style,
     pub lamp: bool,
     pub flying: bool,
@@ -83,7 +95,7 @@ pub struct Start {
 }
 
 pub fn open(start: Start) -> Result<(), String> {
-    let Start { camera, style, lamp, flying, measure, size, logged } = start;
+    let Start { camera, settings, style, lamp, flying, measure, size, logged } = start;
     let events = EventLoop::new().map_err(|e| format!("Could not start the window system: {e}"))?;
     events.set_control_flow(ControlFlow::Poll);
     let now = Instant::now();
@@ -100,6 +112,12 @@ pub fn open(start: Start) -> Result<(), String> {
         lamp,
         carried: lamp::Carried::new(camera.forward()),
         ears: Ears::default(),
+        settings,
+        saved: settings,
+        menu: None,
+        cursor: [-1.0; 2],
+        time: 0.0,
+        quit: false,
         tour: None,
         measure,
         size,
@@ -112,13 +130,13 @@ pub fn open(start: Start) -> Result<(), String> {
         leaks: 0,
         held: HashSet::new(),
         captured: false,
-        start: now,
         last: now,
         titled: now,
         frames: 0,
         failure: None,
     };
     events.run_app(&mut app).map_err(|e| format!("The window system stopped: {e}"))?;
+    app.save();
     app.failure.map_or(Ok(()), Err)
 }
 
@@ -131,9 +149,11 @@ impl App {
         let handle = window.window_handle().map_err(|e| e.to_string())?.as_raw();
         let renderer = Renderer::for_window(display, handle, size.width, size.height)?;
         log::hardware(renderer.hardware());
+        log::line(&format!("settings: {}", self.settings.describe()));
         self.ears.open();
         self.renderer = Some(renderer);
         self.window = Some(window);
+        self.apply();
         // Creating all that is not a frame.
         (self.last, self.tallied) = (Instant::now(), Instant::now());
         if self.measure {
@@ -160,6 +180,70 @@ impl App {
         }
     }
 
+    /// Makes what is chosen happen.
+    fn apply(&mut self) {
+        self.ears.volume = self.settings.volume();
+        if let (Some(r), None) = (&mut self.renderer, &self.tour) {
+            r.set_paced(self.settings.is_on(Setting::VSync));
+            r.set_resolution(self.settings.resolution());
+        }
+        if let Some(w) = &self.window {
+            let full = self.settings.is_on(Setting::FullScreen);
+            if full != w.fullscreen().is_some() {
+                w.set_fullscreen(full.then_some(Fullscreen::Borderless(None)));
+            }
+        }
+    }
+
+    fn save(&mut self) -> bool {
+        if self.settings == self.saved {
+            return true;
+        }
+        log::line(&format!("settings: {}", self.settings.describe()));
+        self.saved = self.settings;
+        self.settings.save()
+    }
+
+    fn open_menu(&mut self) {
+        if self.menu.is_none() && self.tour.is_none() {
+            self.capture(false);
+            self.jump = false;
+            self.menu = Some(Menu::new(self.cursor));
+        }
+    }
+
+    /// Does what was chosen in the menu.
+    fn act(&mut self, act: Act) {
+        match act {
+            Act::Nothing => {}
+            Act::Changed => self.apply(),
+            Act::Close => {
+                // If they cannot be kept, say so once before going on.
+                let told = self.menu.as_ref().is_some_and(|m| m.unsaved);
+                if !self.save() && !told {
+                    self.menu.as_mut().unwrap().unsaved = true;
+                    return;
+                }
+                self.menu = None;
+                self.capture(true);
+            }
+            Act::Quit => self.quit = true,
+        }
+    }
+
+    fn size(&self) -> [f32; 2] {
+        self.window.as_ref().map_or([1.0; 2], |w| [w.inner_size().width as f32, w.inner_size().height as f32])
+    }
+
+    /// What lies over the picture.
+    fn page(&self) -> Page {
+        match &self.menu {
+            Some(menu) => menu.page(&self.settings, self.size()),
+            None if self.captured || self.tour.is_some() => Page::default(),
+            None => menu::note("Click to look around. Esc opens the menu.", self.size()),
+        }
+    }
+
     fn start_tour(&mut self) {
         self.tour = Some(Tour::start(self.camera, self.flying));
         self.flying = true;
@@ -173,7 +257,7 @@ impl App {
         (self.camera, self.flying) = (tour.home, tour.was_flying);
         self.motion.forget();
         if let Some(r) = &mut self.renderer {
-            r.set_paced(true);
+            r.set_paced(self.settings.is_on(Setting::VSync));
         }
         (self.tally, self.tallied) = (Tally::default(), Instant::now());
     }
@@ -187,7 +271,7 @@ impl App {
             return;
         }
         match code {
-            KeyCode::Escape => self.capture(false),
+            KeyCode::Escape => self.open_menu(),
             KeyCode::F12 => self.start_tour(),
             KeyCode::Space => self.jump = true,
             KeyCode::KeyH => self.player.looking = !self.player.looking,
@@ -207,10 +291,9 @@ impl App {
             KeyCode::KeyF => self.lamp = !self.lamp,
             KeyCode::KeyM => self.ears.muted = !self.ears.muted,
             KeyCode::F11 => {
-                if let Some(w) = &self.window {
-                    let full = w.fullscreen().is_none().then_some(Fullscreen::Borderless(None));
-                    w.set_fullscreen(full);
-                }
+                self.settings.toggle(Setting::FullScreen);
+                self.apply();
+                self.save();
             }
             _ => {
                 let digits = [
@@ -247,11 +330,14 @@ impl App {
 
     /// Returns whether it is time to close.
     fn frame(&mut self) -> Result<bool, String> {
+        let page = self.page();
         let Some(renderer) = &mut self.renderer else { return Ok(false) };
         let now = Instant::now();
         let ms = (now - self.last).as_secs_f32() * 1e3;
         // After a pause, continue from where we were instead of leaping.
         let dt = (now - self.last).min(Duration::from_millis(100)).as_secs_f64();
+        let paused = self.menu.is_some();
+        self.time += if paused { 0.0 } else { dt };
         self.last = now;
 
         let axis = |plus: KeyCode, minus: KeyCode| {
@@ -273,6 +359,8 @@ impl App {
                 Some(camera) => self.camera = camera,
                 None => toured = true,
             }
+        } else if paused {
+            // Nothing moves.
         } else if self.flying {
             self.camera.fly(push, fast, dt);
         } else {
@@ -314,28 +402,32 @@ impl App {
                 log::line(&format!("now in {}", self.streamer.style.name()));
             }
         }
-        let time = (now - self.start).as_secs_f32();
+        let time = self.time as f32;
         let closed = if self.flying { 0.0 } else { self.player.closed() };
         let forward = self.camera.forward();
         let (pace, strides) = match self.player.body.stance {
             Stance::Ground if !self.flying => (self.player.body.velocity.length(), self.player.strides),
             _ => (0.0, self.player.strides),
         };
-        self.carried.follow(forward, pace, dt as f32);
-        self.ears.follow(self.camera.position, (!self.flying).then_some((&self.player, event)), dt as f32);
+        if paused {
+            self.ears.hold();
+        } else {
+            self.carried.follow(forward, pace, dt as f32);
+            self.ears.follow(self.camera.position, (!self.flying).then_some((&self.player, event)), dt as f32);
+        }
         renderer.render(&View {
             style: self.streamer.style,
             position: self.camera.position,
             forward,
-            fov_y: FOV_Y,
+            fov_y: self.settings.fov_y(),
             time,
-            exposure: EXPOSURE * (1.0 - closed),
+            exposure: EXPOSURE * self.settings.exposure() * (1.0 - closed),
             lamp: self.lamp.then(|| self.carried.light(strides, time, lamp::axes(forward))),
             turn: self.motion.turn,
             velocity: self.motion.velocity,
             hands: (!self.flying).then(|| self.player.hands(time)),
             closed,
-        })?;
+        }, &page)?;
         self.note(now, ms);
         if toured {
             self.end_tour();
@@ -350,6 +442,7 @@ impl App {
             (self.titled, self.frames) = (now, 0);
         } else if elapsed > 0.5 {
             let doing = match self.player.body.stance {
+                _ if paused => "paused".into(),
                 _ if self.flying => format!("flying, {:.0} m/s", self.camera.speed),
                 Stance::Ground => "on foot".into(),
                 Stance::Air => "in the air".into(),
@@ -404,7 +497,7 @@ impl App {
         }
         self.tally.add(ms, &renderer.stats);
         if now - self.tallied > EVERY {
-            let how = if self.flying { "flying" } else { "on foot" };
+            let how = if self.menu.is_some() { "in the menu" } else if self.flying { "flying" } else { "on foot" };
             log::line(&format!("{} | {}, {how}. {}", self.tally.describe(), self.streamer.style.name(), place(&self.camera)));
             (self.tally, self.tallied) = (Tally::default(), now);
         }
@@ -437,11 +530,33 @@ impl ApplicationHandler for App {
             WindowEvent::Focused(here) => {
                 self.ears.away = !here;
                 if !here {
+                    // A window can lose its focus before anyone has started to play.
+                    let playing = self.captured;
                     self.capture(false);
+                    if playing {
+                        self.open_menu();
+                    }
                 }
             }
-            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
-                self.capture(true)
+            WindowEvent::CursorMoved { position, .. } => {
+                let size = self.size();
+                self.cursor = [position.x as f32, position.y as f32];
+                if let Some(menu) = &mut self.menu {
+                    let act = menu.point(self.cursor, size, &mut self.settings);
+                    self.act(act);
+                }
+            }
+            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
+                let (size, pressed) = (self.size(), state == ElementState::Pressed);
+                match &mut self.menu {
+                    Some(menu) if pressed => {
+                        let act = menu.press(size, &mut self.settings);
+                        self.act(act);
+                    }
+                    Some(menu) => menu.release(),
+                    None if pressed && self.tour.is_none() => self.capture(true),
+                    None => {}
+                }
             }
             WindowEvent::MouseWheel { delta, .. } => self.camera.change_speed(match delta {
                 MouseScrollDelta::LineDelta(_, y) => y as f64,
@@ -449,6 +564,13 @@ impl ApplicationHandler for App {
             }),
             WindowEvent::KeyboardInput { event, .. } => {
                 let PhysicalKey::Code(code) = event.physical_key else { return };
+                if let Some(menu) = self.menu.as_mut().filter(|_| code != KeyCode::F11) {
+                    if event.state == ElementState::Pressed {
+                        let act = menu.key(code, event.repeat, &mut self.settings);
+                        self.act(act);
+                    }
+                    return;
+                }
                 if event.state == ElementState::Released {
                     self.held.remove(&code);
                 } else if self.held.insert(code) && !event.repeat {
@@ -457,7 +579,7 @@ impl ApplicationHandler for App {
             }
             WindowEvent::RedrawRequested => {
                 let drawn = self.frame();
-                if let Ok(true) = drawn {
+                if self.quit || matches!(drawn, Ok(true)) {
                     events.exit();
                 }
                 self.check(events, drawn.map(|_| ()));
@@ -468,7 +590,8 @@ impl ApplicationHandler for App {
 
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
         if let (true, DeviceEvent::MouseMotion { delta: (x, y) }) = (self.captured && self.tour.is_none(), event) {
-            self.camera.turn(x, y);
+            let [sideways, up] = self.settings.mouse();
+            self.camera.turn(x * sideways, y * up);
         }
     }
 

@@ -6,14 +6,20 @@
 use cubit_render::{Hardware, Stats, STAGES};
 use std::fs::{self, File};
 use std::io::Write;
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Instant;
 
 static LOG: Mutex<Option<(File, Instant)>> = Mutex::new(None);
 
+/// Where the program is. Its files are kept beside it.
+pub fn folder() -> Option<PathBuf> {
+    Some(std::env::current_exe().ok()?.parent()?.to_owned())
+}
+
 /// Starts a new log and keeps the last one. False if the folder cannot be written to.
 pub fn open() -> bool {
-    let Some(folder) = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.to_owned())) else { return false };
+    let Some(folder) = folder() else { return false };
     let path = folder.join("log.txt");
     let _ = fs::rename(&path, folder.join("log-previous.txt"));
     let Ok(file) = File::create(path) else { return false };

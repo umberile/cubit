@@ -24,6 +24,9 @@ struct Heard {
 pub struct Ears {
     speaker: Option<Speaker>,
     heard: Heard,
+    scene: Scene,
+    /// As the player set it.
+    pub volume: f32,
     pub muted: bool,
     /// Another window is in front.
     pub away: bool,
@@ -100,7 +103,7 @@ impl Ears {
     pub fn follow(&mut self, eye: DVec3, body: Option<(&Player, Option<Event>)>, dt: f32) {
         let inward = HALF_CITY as f64 - eye.x / STADION;
         let mut scene = Scene {
-            volume: if self.muted || self.away { 0.0 } else { 1.0 },
+            volume: 0.0,
             inside: (inward * 2.0 + 1.0).clamp(0.0, 1.0) as f32,
             depth: depth(eye.y),
             // Purer towards the heart, without ever arriving: the first step is the largest.
@@ -119,8 +122,20 @@ impl Ears {
             scene.speed = player.body.velocity.length();
             scene.closed = player.closed();
         }
+        self.scene = scene;
+        self.set();
+    }
+
+    /// Instead of `follow` while the game stands still. You go on breathing, but nothing rushes past.
+    pub fn hold(&mut self) {
+        self.scene.speed = 0.0;
+        self.set();
+    }
+
+    fn set(&self) {
+        let volume = if self.muted || self.away { 0.0 } else { self.volume };
         if let Some(s) = &self.speaker {
-            s.set(scene);
+            s.set(Scene { volume, ..self.scene });
         }
     }
 }

@@ -32,7 +32,8 @@ The first build takes a few minutes.
 
 | | |
 |---|---|
-| Click / Esc | Take / release the mouse |
+| Click | Start looking around |
+| Esc | Menu and settings. The game stands still while it is open |
 | W A S D | Walk |
 | Shift | Run, or climb faster |
 | Space | Jump. Hold it against a wall to climb |
@@ -47,6 +48,8 @@ The first build takes a few minutes.
 | F12 | Measure how fast it runs, for about a minute |
 
 A fall of more than about seven meters breaks you. You wake up where you landed, with one more black scar. Hands are drawn only in style 6.
+
+In the menu, use the mouse, or the arrow keys and Enter. Your choices are kept in `settings.txt` next to the program. Delete it to start over. If the game runs slowly, lower the resolution first.
 
 The style, frame rate, GPU time and position are in the title bar. A new style takes a moment to load, and the old one stays until it is ready.
 
@@ -70,4 +73,4 @@ The city is generated, and it has to be identical for everyone. One test fingerp
 
 ## License
 
-The code is free software under the [GNU GPL, version 3](LICENSE). The story, writing, pictures and audio are not: see [LICENSE-CONTENT.md](LICENSE-CONTENT.md).
+The code is free software under the [GNU GPL, version 3](LICENSE). The letters are the [Fell types](LICENSE-FONTS.txt), digitized by Igino Marini, under the SIL Open Font License. The story, writing, pictures and audio are not: see [LICENSE-CONTENT.md](LICENSE-CONTENT.md).

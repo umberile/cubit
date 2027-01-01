@@ -7,7 +7,9 @@ mod ears;
 mod hands;
 mod lamp;
 mod log;
+mod menu;
 mod player;
+mod settings;
 mod shot;
 mod solid;
 mod streamer;
@@ -15,6 +17,7 @@ mod tour;
 mod window;
 
 use cubit_world::Style;
+use settings::{Setting, Settings};
 
 const HELP: &str = "\
 cubit
@@ -31,6 +34,8 @@ cubit
         --size 1920x1080     size of that picture, or of the window
         --turning 60         as if the camera were turning, in degrees per second
         --no-lamp            put out the lamp
+        --menu               with the menu open
+        --brightness 150     in percent, and the same for --resolution
         --hands POSE         show your hands: idle, run, fall, climb, look
         --gold N --wounds N  how many of their wounds are closed with gold, and how many are open
   cubit --sound FILE.wav     write down what a walk into the dark sounds like
@@ -51,7 +56,8 @@ fn run() -> Result<(), String> {
     let mut size = None;
     let mut lamp = true;
     let mut hands = None;
-    let (mut flying, mut measure) = (false, false);
+    let (mut flying, mut measure, mut menu) = (false, false, false);
+    let mut settings = Settings::default();
     let (mut gold, mut wounds) = (0, 1);
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -102,6 +108,12 @@ fn run() -> Result<(), String> {
                 let text = value("degrees per second")?;
                 turning = text.parse::<f32>().map_err(|_| format!("{text} is not a number\n\n{HELP}"))?.to_radians();
             }
+            "--menu" => menu = true,
+            "--brightness" | "--resolution" => {
+                let text = value("a number")?;
+                let number = text.parse().map_err(|_| format!("{text} is not a number\n\n{HELP}"))?;
+                settings.set(if arg == "--brightness" { Setting::Brightness } else { Setting::Resolution }, number);
+            }
             "--no-lamp" => lamp = false,
             "--fly" => flying = true,
             "--measure" => measure = true,
@@ -122,11 +134,11 @@ fn run() -> Result<(), String> {
     match shot {
         Some(path) => {
             let hands = hands.map(|d| hands::Wounds::with(gold, wounds).on(hands::Motion::new(d).poses(0.0, 0.0, d)));
-            shot::take(&path, size.unwrap_or((1920, 1080)), camera, style, lamp, turning, hands)
+            shot::take(shot::Shot { path: &path, size: size.unwrap_or((1920, 1080)), camera, style, lamp, turning, hands, menu, settings })
         }
         None => {
             let logged = log::open();
-            let result = window::open(window::Start { camera, style, lamp, flying, measure, size: size.unwrap_or((1600, 900)), logged });
+            let result = window::open(window::Start { camera, settings: Settings::load(), style, lamp, flying, measure, size: size.unwrap_or((1600, 900)), logged });
             if let Err(e) = &result {
                 log::line(&format!("STOPPED: {e}"));
             }

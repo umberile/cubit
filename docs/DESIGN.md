@@ -211,7 +211,9 @@ The original Engraving tired the eye over hours and flickered in motion. A first
 
 The upper city should be nearly silent, with one very low chord that gets purer as a district gets more perfect. Your own breathing is the loudest thing there. The underlayer drips, ticks and groans.
 
-There are no recordings. `crates/sound` calculates every sample while it plays, so a sound can follow the city's state as closely as the light does.
+These sounds are stand-ins for the internal version. Whoever replaces them needs to change only `crates/sound`: the game tells it where you are and how you are (`Scene`), and what just happened (`Cue`), and nothing else. Keep those two, and recordings or a better synthesizer fit in their place.
+
+For now there are no recordings. `crates/sound` calculates every sample while it plays, so a sound can follow the city's state as closely as the light does.
 
 | You hear | It follows |
 |---|---|
@@ -272,6 +274,12 @@ The city has no sun. Its light falls from the centre, as one distant light with 
 
 - *Now*: the distant light and its shadows, ambient light, screen-space occlusion, haze, and the player's lamp, which casts shadows of its own. Its map is drawn anew in every frame, because the lamp is carried.
 - *Later*: a volume of light probes driven by district power, so a failing district actually goes dark; fog that responds to local lights; real refraction in gems. Ray tracing only as an option.
+
+### Menu and writing
+
+The menu is a printed sheet laid over the city: the same paper and ink, set in the Fell types of the 17th century, with sliders shaded like engraving. Where you are is printed the other way around, so gold and crimson keep their meanings. The city stays visible beside it, because the best way to judge brightness is to look at it. `page.rs` in `crates/render` draws writing, boxes and tones, and is meant for all later writing too.
+
+A resolution below 100% draws the whole picture smaller and stretches it. Writing is laid over it afterwards and stays sharp.
 
 ### Layout
 

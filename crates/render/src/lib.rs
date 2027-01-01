@@ -1,13 +1,14 @@
 //! Draws the city. The game hands over chunks of pieces and a point of view; everything else
 //! about graphics stays in here.
 //!
-//! A frame: shadows -> scene (4x MSAA, HDR) -> glass -> ambient occlusion -> bloom -> air and output.
+//! A frame: shadows -> scene (4x MSAA, HDR) -> glass -> ambient occlusion -> bloom -> air -> the page over it.
 //! Styles without a sun or glass skip those steps.
 
 mod gpu;
 mod hands;
 mod meshes;
 mod output;
+mod page;
 mod pool;
 mod sculpt;
 mod shadows;
@@ -18,6 +19,7 @@ pub use hands::{HandPose, Hands, SEAMS};
 pub use meshes::{solid_shapes, Corner};
 
 pub use gpu::{Fallible, Hardware};
+pub use page::{Align, Face, Page, INK, PAPER};
 
 use ash::vk;
 use bytemuck::{Pod, Zeroable};
@@ -28,6 +30,7 @@ use gpu_allocator::MemoryLocation;
 use hands::{HandModel, HandVertex};
 use meshes::{Meshes, ShapeSet};
 use output::{Output, Window};
+use page::{Press, SHEET};
 use pool::RangePool;
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 use std::collections::{HashMap, VecDeque};
@@ -45,6 +48,8 @@ const MAX_DRAWS: usize = 65_536;
 /// Most geometry copied to the GPU in one frame, so that streaming cannot cause a hitch.
 const UPLOAD_BYTES: usize = 4 << 20;
 const NEAR: f32 = 0.05;
+/// The quads of a page. Its letters come after them.
+const PAGE_BYTES: usize = page::MOST_QUADS * size_of::<page::Quad>();
 /// Also written in shaders/common.glsl, with the reason.
 const HAND_SCALE: f32 = 0.3;
 /// Hands are seen through a longer lens than the city, or the wide view would stretch them.
@@ -177,6 +182,9 @@ struct Frame {
     indirect: Buffer,
     staging: Buffer,
     hands: Buffer,
+    /// The quads of the page, then its letters, and which version of them.
+    page: Buffer,
+    printed: u64,
     timer: vk::QueryPool,
     timed: bool,
 }
@@ -221,6 +229,7 @@ pub struct Renderer {
     shapes: Vec<ShapeSet>,
     suns: Vec<Option<Vec3>>,
     glass: Vec<&'static [Shape]>,
+    press: Press,
     hands: HandModel,
     hand_indices: Range<u32>,
     pool: RangePool,
@@ -229,6 +238,8 @@ pub struct Renderer {
     /// Ranges the GPU may still be reading, with the frame they were given up in.
     retired: Vec<(u64, u32, u32)>,
     wanted: vk::Extent2D,
+    /// How large the picture is drawn, as a share of the window.
+    share: f32,
     stale: bool,
     warned_full: bool,
     timing: Stats,
@@ -321,6 +332,8 @@ impl Renderer {
                 indirect: gpu.buffer("indirect", (MAX_DRAWS * size_of::<Indirect>()) as u64, U::INDIRECT_BUFFER, host)?,
                 staging: gpu.buffer("staging", UPLOAD_BYTES as u64, U::TRANSFER_SRC, host)?,
                 hands: gpu.buffer("hands", (hands.len() * size_of::<HandVertex>()) as u64, U::STORAGE_BUFFER, host)?,
+                page: gpu.buffer("page", (PAGE_BYTES + SHEET * SHEET) as u64, U::STORAGE_BUFFER, host)?,
+                printed: 0,
                 timer,
                 timed: false,
             });
@@ -341,6 +354,7 @@ impl Renderer {
             shapes,
             suns,
             glass,
+            press: Press::new(),
             hands,
             hand_indices,
             pool: RangePool::new(MAX_INSTANCES),
@@ -348,6 +362,7 @@ impl Renderer {
             uploads: VecDeque::new(),
             retired: Vec::new(),
             wanted,
+            share: 1.0,
             stale: true,
             warned_full: false,
             timing: Stats::default(),
@@ -373,7 +388,13 @@ impl Renderer {
         }
     }
 
-    /// The size of the picture, and how it reaches the screen.
+    /// How large the picture is drawn, as a share of the window on each side. It is stretched to fit.
+    pub fn set_resolution(&mut self, share: f32) {
+        self.stale |= self.share != share;
+        self.share = share;
+    }
+
+    /// The size of the window, and how pictures reach the screen.
     pub fn screen(&self) -> (u32, u32, String) {
         let Some(output) = &self.output else { return (0, 0, String::new()) };
         let mode = match output {
@@ -461,8 +482,8 @@ impl Renderer {
         }
     }
 
-    /// Draws one frame. Does nothing while the window has no area.
-    pub fn render(&mut self, view: &View) -> Fallible<()> {
+    /// Draws one frame, with a page laid over it. Does nothing while the window has no area.
+    pub fn render(&mut self, view: &View, page: &Page) -> Fallible<()> {
         if self.stale && !self.rebuild()? {
             return Ok(());
         }
@@ -523,7 +544,8 @@ impl Renderer {
             }
             self.upload(cmd, slot);
             let draws = self.prepare(view, slot);
-            self.record(cmd, slot, index as usize, view, &draws);
+            let quads = self.print(page, slot);
+            self.record(cmd, slot, index as usize, view, &draws, quads);
             self.frames[slot].timed = timed;
             d.end_command_buffer(cmd).map_err(vk_err("commands"))?;
 
@@ -581,12 +603,15 @@ impl Renderer {
                 return Ok(false);
             }
         }
-        let extent = output.extent();
-        if self.targets.as_ref().is_none_or(|t| t.extent != extent) {
+        let (window, format) = (output.extent(), output.format());
+        let small = |side: u32| ((side as f32 * self.share).round() as u32).clamp(1, side);
+        let extent = vk::Extent2D { width: small(window.width), height: small(window.height) };
+        let stretched = (extent != window).then_some(format);
+        if self.targets.as_ref().is_none_or(|t| t.extent != extent || t.picture.is_some() != stretched.is_some()) {
             if let Some(old) = self.targets.take() {
                 old.destroy(&mut self.gpu);
             }
-            self.targets = Some(Targets::new(&mut self.gpu, &self.pipelines, self.shadow.as_ref().unwrap(), extent)?);
+            self.targets = Some(Targets::new(&mut self.gpu, &self.pipelines, self.shadow.as_ref().unwrap(), extent, stretched)?);
         }
         self.stale = false;
         Ok(true)
@@ -624,6 +649,19 @@ impl Renderer {
             .dst_stage_mask(vk::PipelineStageFlags2::VERTEX_SHADER)
             .dst_access_mask(vk::AccessFlags2::SHADER_STORAGE_READ)];
         d.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().memory_barriers(&barrier));
+    }
+
+    /// Writes down what this frame's page looks like, and returns how many quads that is.
+    fn print(&mut self, page: &Page, slot: usize) -> u32 {
+        let quads = self.press.print(page);
+        let f = &mut self.frames[slot];
+        let bytes: &[u8] = bytemuck::cast_slice(&quads);
+        f.page.mapped()[..bytes.len()].copy_from_slice(bytes);
+        if f.printed != self.press.version {
+            f.printed = self.press.version;
+            f.page.mapped()[PAGE_BYTES..PAGE_BYTES + SHEET * SHEET].copy_from_slice(&self.press.sheet);
+        }
+        quads.len() as u32
     }
 
     /// Chooses what each pass draws and writes this frame's data.
@@ -793,7 +831,7 @@ impl Renderer {
         list
     }
 
-    unsafe fn record(&mut self, cmd: vk::CommandBuffer, slot: usize, index: usize, view: &View, draws: &DrawList) {
+    unsafe fn record(&mut self, cmd: vk::CommandBuffer, slot: usize, index: usize, view: &View, draws: &DrawList, quads: u32) {
         use vk::{AccessFlags2 as A, ImageLayout as L, PipelineStageFlags2 as S};
         const COLOR: vk::ImageAspectFlags = vk::ImageAspectFlags::COLOR;
         const DEPTH: vk::ImageAspectFlags = vk::ImageAspectFlags::DEPTH;
@@ -1003,10 +1041,41 @@ impl Renderer {
 
         tick();
 
+        let finish = |target: (vk::Image, vk::ImageView, vk::Extent2D)| {
+            match &t.picture {
+                None => pass(look.air, t.composite_set, target, false, 0.0),
+                Some((picture, set)) => {
+                    pass(look.air, t.composite_set, of(picture), false, 0.0);
+                    readable(picture.raw);
+                    pass(p.stretch, *set, target, false, 0.0);
+                }
+            }
+            if quads == 0 {
+                return;
+            }
+            // Always in the window's own pixels, however small the picture is.
+            barriers(&[barrier(target.0, COLOR, written, to_color)]);
+            let attachment = [vk::RenderingAttachmentInfo::default()
+                .image_view(target.1)
+                .image_layout(L::ATTACHMENT_OPTIMAL)
+                .load_op(vk::AttachmentLoadOp::LOAD)
+                .store_op(vk::AttachmentStoreOp::STORE)];
+            let area = vk::Rect2D { offset: vk::Offset2D::default(), extent: target.2 };
+            let info = vk::RenderingInfo::default().render_area(area).layer_count(1).color_attachments(&attachment);
+            d.cmd_begin_rendering(cmd, &info);
+            d.cmd_set_viewport(cmd, 0, &[viewport(target.2, false)]);
+            d.cmd_set_scissor(cmd, 0, &[area]);
+            d.cmd_bind_pipeline(cmd, graphics, p.page);
+            push(d, cmd, p, f.page.address, [target.2.width as f32, target.2.height as f32]);
+            let sheet = f.page.address + PAGE_BYTES as u64;
+            d.cmd_push_constants(cmd, p.layout, PUSH_STAGES, 16, &sheet.to_ne_bytes());
+            d.cmd_draw(cmd, quads * 6, 1, 0, 0);
+            d.cmd_end_rendering(cmd);
+        };
         match self.output.as_ref().unwrap() {
             Output::Window(w) => {
                 let image = w.images[index];
-                pass(look.air, t.composite_set, (image, w.views[index], w.extent), false, 0.0);
+                finish((image, w.views[index], w.extent));
                 let b = [barrier(
                     image,
                     vk::ImageAspectFlags::COLOR,
@@ -1016,7 +1085,7 @@ impl Renderer {
                 d.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().image_memory_barriers(&b));
             }
             Output::Offscreen { image, readback } => {
-                pass(look.air, t.composite_set, of(image), false, 0.0);
+                finish(of(image));
                 let b = [barrier(
                     image.raw,
                     vk::ImageAspectFlags::COLOR,
@@ -1070,7 +1139,7 @@ impl Drop for Renderer {
                 self.gpu.device.destroy_semaphore(f.acquired, None);
                 self.gpu.device.destroy_query_pool(f.timer, None);
             }
-            for b in [f.data, f.draws, f.indirect, f.staging, f.hands] {
+            for b in [f.data, f.draws, f.indirect, f.staging, f.hands, f.page] {
                 self.gpu.free_buffer(b);
             }
         }

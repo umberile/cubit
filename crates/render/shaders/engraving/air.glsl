@@ -93,7 +93,8 @@ void main() {
     float halo = smoothstep(1.12, 1.5, hidden / max(depth, 1e-9)) * (1.0 - contour) * exp(-reach / 2500.0);
 
     // Engravers work in few tones: lights are left bare, and darks are closed up.
-    light = clamp(light, 0.0, 1.0) * (1.0 - F.closed);
+    // A brighter picture opens its darks. Bare paper cannot get any lighter.
+    light = pow(clamp(light, 0.0, 1.0), (1.0 - F.closed) / max(F.exposure, 1e-3)) * (1.0 - F.closed);
     light = mix(light, light * light * (3.0 - 2.0 * light), 0.7);
     float dark = 1.0 - light;
     dark *= 1.0 - 0.9 * halo;

@@ -4,7 +4,6 @@ use crate::body::EYE;
 use cubit_world::{measure::HALF_CITY, STADION};
 use glam::{DVec3, Vec3};
 
-
 #[derive(Clone, Copy, Debug)]
 pub struct Camera {
     pub position: DVec3,
@@ -47,6 +46,7 @@ impl Camera {
         Vec3::new(-cy * cp, sp, sy * cp)
     }
 
+    /// By a movement of the mouse: right, and towards you.
     pub fn turn(&mut self, dx: f64, dy: f64) {
         const SENSITIVITY: f64 = 0.0018;
         self.yaw = (self.yaw - (dx * SENSITIVITY) as f32) % std::f32::consts::TAU;

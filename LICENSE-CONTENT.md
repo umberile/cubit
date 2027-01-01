@@ -12,6 +12,8 @@ This repository holds two kinds of work.
 - hand-made models, textures and level data
 - the game's name and logo
 
+The letters in `crates/render/fonts/` are neither. They are by Igino Marini, under the SIL Open Font License: see [LICENSE-FONTS.txt](LICENSE-FONTS.txt).
+
 You may read the content here, and share screenshots and videos of the game. You may not otherwise copy, change or redistribute the content without permission.
 
 If you distribute your own version of the code, use your own name, story and assets.

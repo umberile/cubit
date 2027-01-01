@@ -22,7 +22,7 @@ pub const CASCADES: usize = 4;
 /// The last layer of the shadow map belongs to the lamp.
 pub const LAMP_LAYER: usize = CASCADES;
 const SHADOW_LAYERS: u32 = CASCADES as u32 + 1;
-/// A pointer to the frame's data, then one `vec4`.
+/// A pointer to the frame's data, then one `vec4`. A page has two pointers with its size between them.
 pub const PUSH_SIZE: u32 = 24;
 pub const PUSH_STAGES: vk::ShaderStageFlags =
     vk::ShaderStageFlags::from_raw(vk::ShaderStageFlags::VERTEX.as_raw() | vk::ShaderStageFlags::FRAGMENT.as_raw());
@@ -44,6 +44,8 @@ pub struct Pipelines {
     pub occlusion: vk::Pipeline,
     pub bloom_down: vk::Pipeline,
     pub bloom_up: vk::Pipeline,
+    pub stretch: vk::Pipeline,
+    pub page: vk::Pipeline,
     pub sampler: vk::Sampler,
     pub shadow_sampler: vk::Sampler,
 }
@@ -55,6 +57,7 @@ enum Kind {
     Shadow,
     Screen,
     ScreenAdd,
+    Page,
 }
 
 impl Pipelines {
@@ -120,6 +123,8 @@ impl Pipelines {
                 occlusion: build(screen, Some(spirv!("occlusion.frag")), &[AO], Kind::Screen)?,
                 bloom_down: build(screen, Some(spirv!("bloom_down.frag")), &[BLOOM], Kind::Screen)?,
                 bloom_up: build(screen, Some(spirv!("bloom_up.frag")), &[BLOOM], Kind::ScreenAdd)?,
+                stretch: build(screen, Some(spirv!("stretch.frag")), &[output], Kind::Screen)?,
+                page: build(spirv!("page.vert"), Some(spirv!("page.frag")), &[output], Kind::Page)?,
                 layout,
                 set_layout,
                 sampler,
@@ -132,7 +137,7 @@ impl Pipelines {
         let styled = self.styles.iter().flat_map(|s| [Some(s.surface), s.glass, Some(s.air), s.hand]).flatten();
         // SAFETY: the caller has waited for the GPU to go idle.
         unsafe {
-            for p in styled.chain([self.shadow, self.occlusion, self.bloom_down, self.bloom_up]) {
+            for p in styled.chain([self.shadow, self.occlusion, self.bloom_down, self.bloom_up, self.stretch, self.page]) {
                 gpu.device.destroy_pipeline(p, None);
             }
             gpu.device.destroy_sampler(self.sampler, None);
@@ -203,6 +208,16 @@ unsafe fn pipeline(
             .dst_alpha_blend_factor(vk::BlendFactor::ONE)
             .alpha_blend_op(vk::BlendOp::ADD);
     }
+    if kind == Kind::Page {
+        attachment = attachment
+            .blend_enable(true)
+            .src_color_blend_factor(vk::BlendFactor::SRC_ALPHA)
+            .dst_color_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
+            .color_blend_op(vk::BlendOp::ADD)
+            .src_alpha_blend_factor(vk::BlendFactor::ZERO)
+            .dst_alpha_blend_factor(vk::BlendFactor::ONE)
+            .alpha_blend_op(vk::BlendOp::ADD);
+    }
     let attachments = vec![attachment; formats.len()];
     let blend = vk::PipelineColorBlendStateCreateInfo::default().attachments(&attachments);
     let dynamic = vk::PipelineDynamicStateCreateInfo::default()
@@ -232,9 +247,11 @@ unsafe fn pipeline(
     Ok(made?[0])
 }
 
-/// Everything whose size follows the window.
+/// Everything whose size follows the picture's.
 pub struct Targets {
     pub extent: vk::Extent2D,
+    /// The finished picture, if it is smaller than the window and has to be stretched, and how to read it.
+    pub picture: Option<(Image, vk::DescriptorSet)>,
     pub color_ms: Image,
     pub normal_ms: Image,
     pub depth_ms: Image,
@@ -255,7 +272,14 @@ pub struct Targets {
 }
 
 impl Targets {
-    pub fn new(gpu: &mut Gpu, p: &Pipelines, shadow: &Shadow, extent: vk::Extent2D) -> Fallible<Self> {
+    /// `stretched` is the format of a window larger than the picture.
+    pub fn new(
+        gpu: &mut Gpu,
+        p: &Pipelines,
+        shadow: &Shadow,
+        extent: vk::Extent2D,
+        stretched: Option<vk::Format>,
+    ) -> Fallible<Self> {
         use vk::ImageUsageFlags as U;
         let one = vk::SampleCountFlags::TYPE_1;
         let sampled = U::COLOR_ATTACHMENT | U::SAMPLED;
@@ -275,9 +299,14 @@ impl Targets {
             bloom.push(gpu.image("bloom", BLOOM, e, one, sampled)?);
         }
 
+        let picture = match stretched {
+            Some(format) => Some(gpu.image("picture", format, extent, one, sampled)?),
+            None => None,
+        };
+
         // SAFETY: the sets only name images owned by this struct, which outlive them.
         unsafe {
-            let count = 4 + BLOOM_LEVELS;
+            let count = 5 + BLOOM_LEVELS;
             let size = vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
                 descriptor_count: count * BINDINGS,
@@ -322,6 +351,13 @@ impl Targets {
                 color_set: set(&[&color])?,
                 bloom_sets: bloom.iter().map(|b| set(&[b])).collect::<Fallible<_>>()?,
                 composite_set: set(&[&color, &depth, &ao, &bloom[0], &normal])?,
+                picture: match picture {
+                    Some(image) => {
+                        let set = set(&[&image])?;
+                        Some((image, set))
+                    }
+                    None => None,
+                },
                 extent,
                 color_ms,
                 normal_ms,
@@ -344,6 +380,9 @@ impl Targets {
         unsafe { gpu.device.destroy_descriptor_pool(self.descriptors, None) };
         for i in [self.color_ms, self.normal_ms, self.depth_ms, self.color, self.normal, self.depth, self.ao] {
             gpu.free_image(i);
+        }
+        if let Some((image, _)) = self.picture {
+            gpu.free_image(image);
         }
         gpu.free_image(self.behind_color);
         gpu.free_image(self.behind_depth);
