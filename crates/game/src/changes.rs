@@ -30,7 +30,8 @@ pub struct Changes {
     /// The right mouse button is held.
     pub aiming: bool,
     target: Option<PartId>,
-    notice: Option<(String, Instant)>,
+    /// What there is to say, and since when it can be read.
+    notice: Option<(String, Option<Instant>)>,
     /// What the next save will say, apart from the changes themselves.
     now: Save,
     /// Where you stood when it was last written, and when that was.
@@ -69,7 +70,7 @@ impl Changes {
             keeper,
             aiming: false,
             target: None,
-            notice: notice.map(|n| (n, Instant::now())),
+            notice: notice.map(|n| (n, None)),
             now,
             kept: (None, Instant::now()),
             told: false,
@@ -77,7 +78,7 @@ impl Changes {
     }
 
     fn say(&mut self, text: &str) {
-        self.notice = Some((text.into(), Instant::now()));
+        self.notice = Some((text.into(), None));
     }
 
     /// Gives the player what was kept. `place` is false when somebody asked to start somewhere else.
@@ -87,10 +88,13 @@ impl Changes {
         }
         // HOME: when `Player` gets a place to wake, set it from `self.now.home` here.
         let Some(feet) = self.now.feet.filter(|_| place) else { return };
-        // A little higher, or the ground itself would be in the way.
-        let body = Body::standing(feet + DVec3::Y * 0.05);
+        // A hair higher, or the ground itself would be in the way.
+        let body = Body::standing(feet + DVec3::Y * 0.005);
         if !player.solids.has_room(&body.capsule()) {
-            self.say("Where you stood, there is no room any more. You wake at the gate.");
+            // That a save cannot be kept matters more.
+            if self.notice.is_none() {
+                self.say("The place where you stood is gone. You wake at the gate.");
+            }
             return;
         }
         player.body = body;
@@ -100,6 +104,10 @@ impl Changes {
 
     /// Once in every frame: where you are, and what you aim at.
     pub fn follow(&mut self, player: &Player, camera: &Camera, flying: bool) {
+        // Opening the window can take longer than a message stays.
+        if let Some((_, since)) = &mut self.notice {
+            since.get_or_insert_with(Instant::now);
+        }
         if !flying && player.body.stance == Stance::Ground {
             self.now.feet = Some(player.body.feet);
             self.now.look = [camera.yaw, camera.pitch].map(f32::to_degrees);
@@ -115,7 +123,7 @@ impl Changes {
         if self.keeper.has_failed() && !self.told {
             self.told = true;
             log::line("save: could not be written");
-            self.say("This folder is read-only. Nothing you do now will be kept.");
+            self.say("Your save could not be written. What you do now may be lost.");
         }
     }
 
@@ -192,7 +200,7 @@ impl Changes {
             page.paper(rect);
             page.frame(rect, INK, (2.0 * u).max(1.0));
         };
-        if let Some((text, _)) = self.notice.as_ref().filter(|(_, since)| since.elapsed() < STAYS) {
+        if let Some((text, _)) = self.notice.as_ref().filter(|(_, since)| since.is_none_or(|s| s.elapsed() < STAYS)) {
             let low = low - 96.0 * u;
             sheet(page, 335.0, low, 44.0);
             page.text([middle, low - 14.0 * u], text, Face::Italic, 25.0 * u, Align::Middle, INK);
@@ -429,6 +437,15 @@ mod tests {
         assert_eq!(c.act(Verb::Rebuild, &mut p), None);
         assert_eq!(c.notice.as_ref().unwrap().0, "You are standing on it.");
         assert_eq!(c.edits.len(), 1);
+        // On its very edge, half beside it.
+        for i in 0..30 {
+            let aside = 17.9 + i as f64 * 0.02;
+            let (mut p, _) = standing(aside, 100.0, c.edits.clone());
+            if p.body.stance == Stance::Ground {
+                assert_eq!(look(&mut c, &p, at(0.0, 0.0, 100.0)), Some(bridge()));
+                assert_eq!(c.act(Verb::Break, &mut p), None, "{aside}");
+            }
+        }
         // In the arch that would be filled.
         c.edits = Arc::default();
         let (mut p, _) = standing(1.0, 292.5, Arc::default());
@@ -518,6 +535,21 @@ mod tests {
         assert!(Save::from_file(&f.join("city.txt")).save().unwrap().edits.is_empty());
     }
 
+    /// Opening the window takes seconds, and this must not be missed.
+    #[test]
+    fn a_warning_waits_until_it_can_be_read() {
+        let f = folder("warning");
+        let gone = at(0.0, 0.0, 120.0);
+        fs::write(f.join("city.txt"), format!("cubit save 1\ngenerator = 1\nfeet = {} {} {}\nend = 3\n", gone.x, gone.y, gone.z)).unwrap();
+        let mut c = Changes::open(Some(&f));
+        let (mut p, mut camera) = standing(0.0, 0.0, c.edits.clone());
+        c.resume(&mut p, &mut camera, true);
+        let (text, since) = c.notice.clone().unwrap();
+        assert!(text.contains("damaged") && since.is_none(), "{text}");
+        c.follow(&p, &camera, false);
+        assert!(c.notice.as_ref().unwrap().1.is_some());
+    }
+
     #[test]
     fn you_wake_at_the_gate_only_if_your_place_is_gone() {
         let f = folder("places");
@@ -541,6 +573,8 @@ mod tests {
         assert!(start(p.body.feet, &[]), "{}", p.body.feet);
         assert!(start(at(2.0, 0.0, 120.0), &[(bridge(), Change::Lowered)]));
         assert!(!start(at(0.0, 2.0, 292.5), &[(house(2), Change::Sealed)]), "inside the wall");
+        assert!(!start(at(17.0, 3.0, 292.5), &[]), "so deep in its pier that no side of it is near");
+        assert!(!start(at(2.0, 0.0, 120.0), &[]), "on a bridge that is not down");
         assert!(!start(at(900.0, 0.0, 600.0), &[]), "in solid stone");
     }
 }

@@ -109,7 +109,8 @@ impl PartId {
     /// Whether the city has such a thing. A save can come from another version, or be damaged.
     pub fn exists(self) -> bool {
         // Far beyond every wall, and near enough that no sum overflows.
-        if self.kind().is_none() || self.cell.abs().max_element() > 1 << 20 {
+        let far = IVec3::splat(1 << 20);
+        if self.kind().is_none() || self.cell != self.cell.clamp(-far, far) {
             return false;
         }
         let mut pieces = Vec::new();

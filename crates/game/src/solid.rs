@@ -4,7 +4,7 @@
 use cubit_render::{solid_shapes, Corner};
 use cubit_world::city::is_open;
 use cubit_world::measure::{cell_at, cell_origin};
-use cubit_world::{Edits, Kind, PartId, Piece, Style, STADION};
+use cubit_world::{Edits, Kind, PartId, Piece, Shape, Style, STADION};
 use glam::{DVec3, IVec3, Mat3, Quat, Vec3};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -147,6 +147,11 @@ impl Placed {
     /// `origin` is the corner of the piece's cell.
     fn new(p: &Piece, origin: Vec3) -> Placed {
         Placed { pos: origin + p.pos, extent: p.extent(), half: p.half, rot: p.rot, shape: p.shape.0 }
+    }
+
+    /// Whether a place is at least this deep inside the box around it.
+    fn holds(&self, at: Vec3, deep: f32) -> bool {
+        (self.rot.conjugate() * (at - self.pos)).abs().cmple(self.half - deep).all()
     }
 }
 
@@ -309,6 +314,15 @@ impl Solids {
         best
     }
 
+    /// Whether a body stands on one of these pieces, or just above.
+    fn carry(&self, pieces: &[Placed], body: &Capsule) -> bool {
+        // Seen from much lower, an edge you stand on is beside you, and no longer under you.
+        [0.05, 0.3].into_iter().any(|down| {
+            let under = Capsule { feet: body.feet - DVec3::Y * down, ..*body };
+            self.press(pieces, &under, |n| n.y > 0.3).is_some()
+        })
+    }
+
     /// What a look from `eye` along `way` falls on, if it is something that can be changed.
     pub fn aim(&self, eye: DVec3, way: Vec3, reach: f32) -> Option<PartId> {
         self.cast(eye, way, reach).map(|(_, id)| id).filter(|id| id.part != 0)
@@ -359,30 +373,33 @@ impl Solids {
             let same = |a: &Piece, b: &Piece| (a.pos, a.half, a.rot, a.shape) == (b.pos, b.half, b.rot, b.shape);
             these.iter().filter(|p| !those.iter().any(|q| same(p, q))).map(|p| Placed::new(p, origin)).collect()
         };
-        let under = Capsule { feet: body.feet - DVec3::Y * 0.3, ..*body };
         let held = Capsule { radius: body.radius + 0.25, ..*body };
         let gone = only(&old, &new);
-        if self.press(&gone, &under, |n| n.y > 0.5).is_some() || climbing && self.press(&gone, &held, |_| true).is_some() {
+        if self.carry(&gone, body) || climbing && self.press(&gone, &held, |_| true).is_some() {
             return Some(Hindrance::Standing);
         }
         let wide = Capsule { radius: body.radius + 0.5, ..*body };
         let come = only(&new, &old);
         // Inside of something large no side of it is near.
         let middle = (body.feet - self.base).as_vec3() + Vec3::Y * (body.height * 0.5);
-        let inside = come.iter().any(|p| (p.rot.conjugate() * (middle - p.pos)).abs().cmple(p.half).all());
+        let inside = come.iter().any(|p| p.holds(middle, 0.0));
         (inside || self.press(&come, &wide, |_| true).is_some()).then_some(Hindrance::Between)
     }
 
-    /// Whether a body may be here: not inside anything, and not deep in the stone between the halls.
+    /// Whether a body may stay here: on something, not inside anything, and not deep in the stone
+    /// between the halls.
     pub fn has_room(&mut self, body: &Capsule) -> bool {
         let cell = cell_at(body.feet);
         let near = (0..27).any(|i| is_open(cell + IVec3::new(i % 3, i / 3 % 3, i / 9) - 1));
         // Ground that was written down in tenths of a millimetre may be a hair higher.
         let leaks = self.leaks;
         let fits = near && self.touch(body).is_none_or(|c| c.depth < 0.01);
+        // Inside of a large stone no side of it is near. Near its bevel you may still be outside.
+        let middle = (body.feet - self.base).as_vec3() + Vec3::Y * (body.height * 0.5);
+        let inside = self.near.iter().any(|p| p.shape == Shape::BLOCK.0 && p.holds(middle, 0.25));
         // Asking is no leak.
         self.leaks = leaks;
-        fits
+        fits && !inside && self.carry(&self.near, body)
     }
 
     /// Makes changes in these cells solid.

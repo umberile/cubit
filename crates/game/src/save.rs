@@ -5,8 +5,8 @@
 //!
 //! 1. Only a file that does not exist is no save. One that cannot be read, or is newer than this
 //!    program, is left alone, and nothing is saved until the next start.
-//! 2. Before a file is replaced by less than it held, a copy of it is kept under a name of its own. If
-//!    that fails, it is not replaced.
+//! 2. Before a file is replaced by less than it held, or by somebody who has not read it, a copy of it
+//!    is kept under a name of its own. If that fails, it is not replaced.
 //! 3. A new version is complete and on the disk before it takes the place of the old one.
 //!
 //! It holds no names, no folders, no dates and nothing about the computer.
@@ -236,13 +236,14 @@ impl Keeper {
         let Some(folder) = self.folder.clone() else { return };
         let (send, receive) = mpsc::channel::<String>();
         let failed = self.failed.clone();
+        let mut known = fs::read(folder.join(FILE)).ok();
         let thread = std::thread::spawn(move || {
             while let Ok(mut text) = receive.recv() {
                 // Only the newest matters.
                 while let Ok(newer) = receive.try_recv() {
                     text = newer;
                 }
-                failed.store(replace(&folder, &text).is_err(), Ordering::Relaxed);
+                failed.store(replace(&folder, &text, &mut known).is_err(), Ordering::Relaxed);
             }
         });
         self.writer = Some((send, thread));
@@ -277,35 +278,16 @@ impl Keeper {
         let was_saving = self.is_saving();
         self.finish();
         let gone = |f: &PathBuf| matches!(fs::symlink_metadata(f.join(FILE)), Err(e) if e.kind() == ErrorKind::NotFound);
-        let safe = self.folder.as_ref().is_none_or(gone) || self.keep_copy();
+        // While the newest version cannot be written, a copy would not have what was done last.
+        let safe = self.folder.as_ref().is_none_or(gone) || !self.has_failed() && self.keep_copy();
         if safe || was_saving {
             self.start();
         }
         safe
     }
 
-    /// Copies the file to a name that is still free. Nothing may be written if this fails.
     fn keep_copy(&self) -> bool {
-        let Some(folder) = &self.folder else { return false };
-        for n in 1..1000 {
-            let to = folder.join(format!("city-copy-{n}.txt"));
-            let made = OpenOptions::new().write(true).create_new(true).open(&to);
-            let mut copy = match made {
-                Ok(file) => file,
-                Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
-                Err(_) => return false,
-            };
-            let kept = File::open(folder.join(FILE))
-                .and_then(|mut file| io::copy(&mut file, &mut copy))
-                .and_then(|_| copy.sync_all())
-                .is_ok();
-            if !kept {
-                drop(copy);
-                let _ = fs::remove_file(to);
-            }
-            return kept;
-        }
-        false
+        self.folder.as_ref().is_some_and(|f| keep_copy(f))
     }
 }
 
@@ -315,14 +297,46 @@ impl Drop for Keeper {
     }
 }
 
-fn replace(folder: &Path, text: &str) -> io::Result<()> {
+/// Copies the file to a name that is still free. Nothing may be written if this fails.
+fn keep_copy(folder: &Path) -> bool {
+    for n in 1..1000 {
+        let to = folder.join(format!("city-copy-{n}.txt"));
+        let made = OpenOptions::new().write(true).create_new(true).open(&to);
+        let mut copy = match made {
+            Ok(file) => file,
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(_) => return false,
+        };
+        let kept = File::open(folder.join(FILE))
+            .and_then(|mut file| io::copy(&mut file, &mut copy))
+            .and_then(|_| copy.sync_all())
+            .is_ok();
+        if !kept {
+            drop(copy);
+            let _ = fs::remove_file(to);
+        }
+        return kept;
+    }
+    false
+}
+
+/// `known` is what the file held when we last read or wrote it.
+fn replace(folder: &Path, text: &str, known: &mut Option<Vec<u8>>) -> io::Result<()> {
+    // The game can run twice, and people put older saves back while it runs.
+    match fs::read(folder.join(FILE)) {
+        Ok(now) if known.as_ref() != Some(&now) && !keep_copy(folder) => return Err(ErrorKind::Other.into()),
+        Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
     let new = folder.join("city.new");
     let mut file = File::create(&new)?;
     file.write_all(text.as_bytes())?;
     // Or the new name could reach the disk before the contents do.
     file.sync_all()?;
     drop(file);
-    fs::rename(new, folder.join(FILE))
+    fs::rename(new, folder.join(FILE))?;
+    *known = Some(text.into());
+    Ok(())
 }
 
 #[cfg(test)]
@@ -488,6 +502,47 @@ mod tests {
         keeper.put(&Save::default());
         drop(keeper);
         assert_eq!(fs::read_to_string(f.join(FILE)).unwrap(), damaged);
+    }
+
+    /// The game was started twice, or someone put an older save back while it ran.
+    #[test]
+    fn what_somebody_else_wrote_is_copied_before_it_is_replaced() {
+        let f = folder("twice");
+        let (one, _) = Keeper::open(&f);
+        let (two, _) = Keeper::open(&f);
+        one.put(&some());
+        drop(one);
+        two.put(&Save::default());
+        two.put(&Save::default());
+        drop(two);
+        assert_eq!(fs::read_to_string(f.join("city-copy-1.txt")).unwrap(), some().write());
+        assert_eq!(files(&f), ["city-copy-1.txt", "city.txt"]);
+        // When that cannot be done, what is there stays.
+        fs::remove_file(f.join("city-copy-1.txt")).unwrap();
+        let (keeper, _) = Keeper::open(&f);
+        fs::write(f.join(FILE), some().write()).unwrap();
+        (1..1000).for_each(|n| fs::write(f.join(format!("city-copy-{n}.txt")), "").unwrap());
+        keeper.put(&Save::default());
+        drop(keeper);
+        assert_eq!(fs::read_to_string(f.join(FILE)).unwrap(), some().write());
+    }
+
+    /// Otherwise the copy would be of an older state, and the last changes nowhere.
+    #[test]
+    fn nothing_begins_again_while_the_last_changes_are_not_written() {
+        let f = folder("stuck");
+        let (mut keeper, _) = Keeper::open(&f);
+        keeper.put(&Save::default());
+        keeper.finish();
+        keeper.start();
+        // In the way of every new version.
+        fs::create_dir(f.join("city.new")).unwrap();
+        keeper.put(&some());
+        assert!(!keeper.begin_again() && keeper.has_failed() && keeper.is_saving());
+        fs::remove_dir(f.join("city.new")).unwrap();
+        keeper.put(&some());
+        assert!(keeper.begin_again());
+        assert_eq!(fs::read_to_string(f.join("city-copy-1.txt")).unwrap(), some().write());
     }
 
     #[test]
