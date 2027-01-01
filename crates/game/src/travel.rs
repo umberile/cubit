@@ -88,13 +88,17 @@ fn describe(s: Stop) -> [String; 3] {
             format!("In {stone}, foundation {} of {}, {} down", -deep, DEEP.len(), kilometres(-up))
         }
     };
-    let far = format!("{} stadia inward, {} from the outer wall", grouped(s.g as i64), kilometres(s.g as f64 * STADION / 1000.0));
+    let far = format!("{} inward, {} from the outer wall", stadia(s.g), kilometres(s.g as f64 * STADION / 1000.0));
     [format!("{side} side, {hall}{gate}"), height, far]
+}
+
+fn stadia(n: i32) -> String {
+    format!("{} {}", grouped(n as i64), if n == 1 { "stadion" } else { "stadia" })
 }
 
 /// The same in few words, for the log.
 pub fn brief(s: Stop) -> String {
-    format!("{} side, hall {}, {}, {} stadia in", SIDES[s.side as usize].to_lowercase(), s.hall, level_name(s.level), s.g)
+    format!("{} side, hall {}, {}, {} in", SIDES[s.side as usize].to_lowercase(), s.hall, level_name(s.level), stadia(s.g))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -425,7 +429,7 @@ impl Sheet {
                 }
                 Line::Inward => {
                     write(left, "Inward", Align::Left);
-                    format!("{} stadia", grouped(to.g as i64))
+                    stadia(to.g)
                 }
             };
             write(right, &value, Align::Right);

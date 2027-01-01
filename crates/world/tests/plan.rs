@@ -1,6 +1,7 @@
 //! The plan of the whole cube: that it is connected, closed, affordable, and always the same.
 
 use cubit_world::city::*;
+use cubit_world::edits::GENERATOR;
 use cubit_world::measure::{cell_at, HALF_CITY};
 use cubit_world::*;
 use glam::{DVec3, IVec3};
@@ -186,8 +187,10 @@ fn whatever_is_near_is_loaded() {
     }
 }
 
-/// This is the city of generator version 1, in the style the game is made in. Anything that changes
-/// it can spoil saved changes. If it was meant, raise `GENERATOR` together with these numbers.
+/// This is the city of generator version 1, in the style the game is made in. If it fails and you did
+/// not mean to change the city, something has gone wrong. If you did, put in the new numbers, and ask
+/// what it does to a save: when something that can be changed has moved, disappeared or got another
+/// number, or the plan is different, `GENERATOR` has to go up as well.
 #[test]
 fn the_whole_city_has_not_changed() {
     let prints: Vec<String> = places()
@@ -197,9 +200,18 @@ fn the_whole_city_has_not_changed() {
             format!("{name} {:#018x}", fingerprint(&ids))
         })
         .collect();
-    for p in &prints {
-        println!("{p}");
-    }
+    let version_1 = [
+        "gate 0xbf9ca92436e8af62",
+        "another gate 0xb900ff6e347b2cd8",
+        "court 0x52983bbe082b5c0c",
+        "chasm 0x73056aab78258481",
+        "top 0x2ce2ff2414e4ed94",
+        "amethyst 0xd59b81bc61509913",
+        "heart 0x28c53f203adcb624",
+        "outside 0x974e60a7e62a726f",
+    ];
+    assert_eq!(GENERATOR, 1, "these numbers are of another version");
+    assert_eq!(prints, version_1, "the city is now {prints:#?}");
 }
 
 fn fingerprint(ids: &[ChunkId]) -> u64 {
@@ -209,6 +221,7 @@ fn fingerprint(ids: &[ChunkId]) -> u64 {
         for p in generate(Style::Refined, id, &Edits::default()).pieces {
             p.pos.to_array().iter().chain(&p.half.to_array()).chain(&p.rot.to_array()).for_each(|f| eat(f.to_bits()));
             eat(p.shape.0 as u32 | (p.material as u32) << 8 | (p.seed as u32) << 16);
+            eat(p.part as u32);
         }
     }
     h

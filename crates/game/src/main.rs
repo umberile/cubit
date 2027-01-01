@@ -137,7 +137,7 @@ fn run() -> Result<(), String> {
                     return Err(format!("There is no cage {g} stadia inward in that hall. The nearest is at {}", near.g));
                 }
                 hall = near.address();
-                flying = false;
+                (flying, resume) = (false, false);
                 to = Some(near);
             }
             "--hall" => {

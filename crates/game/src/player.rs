@@ -95,6 +95,21 @@ impl Player {
             self.body.feet.y += stop.rise(style) - stop.rise(self.solids.style);
         }
         self.solids = Solids::new(style, self.solids.edits.clone());
+        if self.body.stance != Stance::Ground {
+            return;
+        }
+        // Something can stand here now that was not here before, or nothing at all. A little higher or
+        // lower is left to the body itself.
+        let feet = self.body.feet;
+        let around = (1..=4).flat_map(|ring| {
+            let (near, far) = (ring as f64 * 2.8, ring as f64 * 4.0);
+            [(far, 0.0), (-far, 0.0), (0.0, far), (0.0, -far), (near, near), (near, -near), (-near, near), (-near, -near)]
+        });
+        let room = std::iter::once((0.0, 0.0)).chain(around).find_map(|(x, z)| self.solids.room_near(feet + DVec3::new(x, 0.0, z)));
+        let to = room.unwrap_or_else(|| self.wakes_at());
+        if to.distance(feet) > 0.5 {
+            self.body = Body::standing(to);
+        }
     }
 
     /// Whether there is nothing that keeps you from using a cage.

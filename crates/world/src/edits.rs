@@ -8,8 +8,9 @@ use crate::styles::Style;
 use glam::{IVec3, Vec3};
 use std::collections::BTreeMap;
 
-/// The version of everything that decides where things are: the plan, and the shapes of the engraved
-/// city. A save says which one it was made in. Raise it whenever `tests/plan.rs` says the city changed.
+/// The version of everything that decides where things are. A save says which one it was made in. Raise
+/// it when the plan changes, or when something that can be changed moves, disappears or gets another
+/// number. `tests/plan.rs` notices every change to the city, and asks.
 pub const GENERATOR: u32 = 1;
 
 /// A kind of thing that can be changed.

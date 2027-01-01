@@ -12,8 +12,10 @@ const MEASURES: f32 = 7.0;
 const WAITS: f32 = 30.0;
 
 pub struct Tour {
-    /// Whether this is the second round, and things behind walls have to be left out.
+    /// Every place is measured twice, and the second time things behind walls are left out.
     pub hiding: bool,
+    /// The graphics card cannot do that.
+    plain: bool,
     /// The GPU's time for a frame at each place, added up, for both rounds.
     gpu: [f32; 2],
     leg: usize,
@@ -29,7 +31,7 @@ pub struct Tour {
 impl Tour {
     pub fn start(home: Camera, was_flying: bool) -> Tour {
         log::line("TOUR: started. The screen does not hold it back, so these are the true speeds.");
-        Tour { hiding: false, gpu: [0.0; 2], leg: 0, time: 0.0, loaded: None, tally: Tally::default(), home, was_flying }
+        Tour { hiding: false, plain: false, gpu: [0.0; 2], leg: 0, time: 0.0, loaded: None, tally: Tally::default(), home, was_flying }
     }
 
     /// Moves on by one frame, and returns where to look from. `None` when it is over.
@@ -48,15 +50,15 @@ impl Tour {
             let waited = if self.loaded > Some(WAITS) { ", still loading" } else { "" };
             log::line(&format!("TOUR, {}, {name}{waited}: {}", self.round(), self.tally.describe()));
             self.gpu[self.hiding as usize] += self.tally.gpu() / (VIEWS.len() + 1) as f32;
-            (self.leg, self.time, self.loaded, self.tally) = (self.leg + 1, 0.0, None, Tally::default());
-            if self.leg > VIEWS.len() && self.hiding {
-                let [without, with] = self.gpu;
-                log::line(&format!("TOUR: finished. GPU time for a frame, over all places: {without:.2} ms without hiding, {with:.2} ms with it."));
-                return None;
-            }
+            (self.time, self.loaded, self.tally) = (0.0, None, Tally::default());
+            // Both right after one another, because a computer gets slower as it warms up.
+            self.leg += (self.hiding || self.plain) as usize;
+            self.hiding = !self.hiding && !self.plain;
             if self.leg > VIEWS.len() {
-                log::line("TOUR: the same again with hiding on. What is behind walls is left out.");
-                (self.hiding, self.leg) = (true, 0);
+                let [without, with] = self.gpu;
+                let with = if self.plain { "no time".into() } else { format!("{with:.2} ms") };
+                log::line(&format!("TOUR: finished. GPU time for a frame, over all places: {without:.2} ms without hiding, {with} with it."));
+                return None;
             }
             return self.follow(0.0, false, stats);
         }
@@ -74,13 +76,18 @@ impl Tour {
         Some(c)
     }
 
+    /// Goes on with the next place, and without hiding from now on.
+    pub fn cannot_hide(&mut self) {
+        (self.hiding, self.plain, self.leg) = (false, true, self.leg + 1);
+    }
+
     fn round(&self) -> &'static str {
         if self.hiding { "hiding on" } else { "hiding off" }
     }
 
     pub fn title(&self) -> String {
         let places = VIEWS.len() + 1;
-        let place = self.hiding as usize * places + self.leg + 1;
+        let place = self.leg * 2 + self.hiding as usize + 1;
         format!("cubit | measuring, {place} of {} | Esc stops it", places * 2)
     }
 }
@@ -89,17 +96,29 @@ impl Tour {
 mod tests {
     use super::*;
 
-    #[test]
-    fn it_visits_every_place_and_ends() {
+    /// Goes on a tour, and says what was measured.
+    fn tour(able: bool) -> Vec<(usize, bool)> {
         let mut t = Tour::start(Camera::at_view(0), false);
-        let mut seen = std::collections::HashSet::new();
-        let mut steps = 0;
-        while let Some(c) = t.follow(50.0, true, &Stats::default()) {
-            seen.insert((t.hiding, t.leg));
-            assert!(c.position.is_finite());
-            steps += 1;
-            assert!(steps < 10_000);
+        let mut seen = Vec::new();
+        for _ in 0..10_000 {
+            if t.hiding && !able {
+                t.cannot_hide();
+            }
+            if seen.last() != Some(&(t.leg, t.hiding)) {
+                seen.push((t.leg, t.hiding));
+            }
+            match t.follow(50.0, true, &Stats::default()) {
+                Some(c) => assert!(c.position.is_finite()),
+                None => return seen,
+            }
         }
-        assert_eq!(seen.len(), 2 * (VIEWS.len() + 1));
+        panic!("it never ends");
+    }
+
+    #[test]
+    fn every_place_is_measured_both_ways_if_it_can_be() {
+        let places = 0..=VIEWS.len();
+        assert_eq!(tour(true), places.clone().flat_map(|p| [(p, false), (p, true)]).collect::<Vec<_>>());
+        assert_eq!(tour(false), places.map(|p| (p, false)).collect::<Vec<_>>());
     }
 }

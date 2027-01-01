@@ -85,6 +85,13 @@ impl Changes {
         self.notice = Some((text.into(), None));
     }
 
+    /// For whoever has never been here. Nothing else on the screen says what can be done.
+    pub fn greet(&mut self) {
+        if self.notice.is_none() && self.now.wounds.is_none() && self.keeper.is_saving() {
+            self.say("A cage behind you goes anywhere. Hold the right mouse button to aim.");
+        }
+    }
+
     /// Gives the player what was kept. `place` is false when somebody asked to start somewhere else.
     pub fn resume(&mut self, player: &mut Player, camera: &mut Camera, place: bool) {
         if let Some([gold, open]) = self.now.wounds {
@@ -94,9 +101,8 @@ impl Changes {
         // Whoever starts at a cage of their own choice has just used that one.
         player.home = if place { home.or(player.home) } else { player.home.or(home) };
         let Some(feet) = self.now.feet.filter(|_| place) else { return };
-        // A hair higher, or the ground itself would be in the way.
-        let body = Body::standing(feet + DVec3::Y * 0.005);
-        if !player.solids.has_room(&body.capsule()) {
+        // The game starts in the engraved city, whatever style you left it in.
+        let Some(body) = player.solids.room_near(feet).map(Body::standing) else {
             // That a save cannot be kept matters more.
             if self.notice.is_none() {
                 let whence = if player.home.is_some() { "last cage" } else { "gate" };
@@ -107,7 +113,7 @@ impl Changes {
                 *camera = Camera { position: player.eye(), yaw: 0.0, pitch: 0.0, ..*camera };
             }
             return;
-        }
+        };
         player.body = body;
         let [yaw, pitch] = self.now.look.map(f32::to_radians);
         *camera = Camera { position: player.eye(), yaw, pitch: pitch.clamp(-1.55, 1.55), ..*camera };
@@ -128,9 +134,11 @@ impl Changes {
             (Some(a), Some(b)) => a.distance(b) > 1.0,
             (now, _) => now.is_some(),
         };
-        if moved && self.kept.1.elapsed() > EVERY {
+        if (moved || self.keeper.has_failed()) && self.kept.1.elapsed() > EVERY {
             self.keep(player);
         }
+        // Once it works again, the next time it does not is worth saying.
+        self.told &= self.keeper.has_failed();
         if self.keeper.has_failed() && !self.told {
             self.told = true;
             log::line("save: could not be written");
@@ -639,5 +647,91 @@ mod tests {
         c.target = Some(PartId { cell: glam::IVec3::ZERO, part: 8 });
         c.follow(&p, &camera, false);
         assert_eq!(c.target, None);
+    }
+
+    #[test]
+    fn you_go_on_where_you_were_whatever_style_you_left_in() {
+        let street = at(40.0, 0.0, -20.0);
+        let deep = Stop { side: 2, level: -5, hall: 4, g: 176 };
+        for style in Style::ALL {
+            for begins in [street, deep.landing(style).unwrap()] {
+                let camera = Camera { position: begins + DVec3::Y * crate::body::EYE, ..Camera::at_view(0) };
+                let mut p = Player::at(&camera, style, Arc::default());
+                for _ in 0..120 {
+                    p.step(&Wish::default(), DT);
+                }
+                let mut c = Changes::open(None);
+                c.now.feet = Some(p.body.feet);
+                let mut camera = Camera::at_view(0);
+                let mut q = Player::at(&camera, Style::Refined, Arc::default());
+                c.resume(&mut q, &mut camera, true);
+                let off = q.body.feet - p.body.feet;
+                assert!(c.notice.is_none() && off.with_y(0.0).length() < 0.01, "{style:?}: {begins} became {}", q.body.feet);
+                for _ in 0..120 {
+                    assert_eq!(q.step(&Wish::default(), DT), None, "{style:?}: woke and broke");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn another_style_walls_nobody_in() {
+        for (aside, state) in [(0.0, vec![(house(2), Change::Sealed)]), (17.0, vec![]), (-15.0, vec![])] {
+            let (mut p, _) = standing(0.0, 0.0, edits(&state));
+            p.restyle(Style::Lattice);
+            p.body = Body::standing(at(aside, 0.05, 292.5));
+            for _ in 0..120 {
+                p.step(&Wish::default(), DT);
+            }
+            assert_eq!(p.body.stance, Stance::Ground);
+            p.restyle(Style::Refined);
+            assert!(p.solids.has_room(&Body::standing(p.body.feet + DVec3::Y * 0.005).capsule()), "{aside}: stuck at {}", p.body.feet);
+            assert!(p.body.feet.distance(at(aside, 0.0, 292.5)) < 20.0, "{aside}: sent to {}", p.body.feet);
+        }
+    }
+
+    #[test]
+    fn a_file_that_was_held_for_a_moment_costs_nothing() {
+        let f = folder("held");
+        let (file, aside) = (f.join("city.txt"), f.join("aside"));
+        let mut c = Changes::open(Some(&f));
+        let camera = Camera::at_view(0);
+        let p = Player::at(&camera, Style::Refined, c.edits.clone());
+        // A folder in its place can be neither read nor replaced, like a file somebody else has open.
+        std::fs::create_dir(&file).unwrap();
+        c.keep(&p);
+        std::thread::sleep(Duration::from_millis(300));
+        std::fs::rename(&file, &aside).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        c.follow(&p, &camera, false);
+        assert!(file.is_file() && c.notice.is_none());
+        // For good, it is said. And said again the next time.
+        for _ in 0..2 {
+            std::fs::remove_file(&file).unwrap();
+            std::fs::rename(&aside, &file).unwrap();
+            c.keep(&p);
+            std::thread::sleep(Duration::from_millis(1500));
+            c.follow(&p, &camera, false);
+            assert!(c.notice.take().is_some());
+            std::fs::rename(&file, &aside).unwrap();
+            c.keep(&p);
+            std::thread::sleep(Duration::from_millis(300));
+            c.follow(&p, &camera, false);
+            assert!(c.notice.is_none());
+        }
+    }
+
+    #[test]
+    fn only_strangers_are_greeted() {
+        let f = folder("greeted");
+        let mut c = Changes::open(Some(&f));
+        c.greet();
+        assert!(c.notice.is_some());
+        let camera = Camera::at_view(0);
+        c.keep(&Player::at(&camera, Style::Refined, c.edits.clone()));
+        drop(c);
+        let mut c = Changes::open(Some(&f));
+        c.greet();
+        assert!(c.notice.is_none());
     }
 }

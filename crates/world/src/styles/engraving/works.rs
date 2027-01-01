@@ -93,8 +93,8 @@ fn frame<'a>(spot: &Spot, part: u8, tier: u8, base: Vec3, out: &'a mut Vec<Piece
 /// What is left of an angel: its feet, a wing, and the rest in pieces. `top` is the top of its plinth.
 fn fallen(f: &mut Frame, [x, y, z]: [f32; 3], side: f32) {
     let lean = Quat::from_xyzw(0.10, 0.0, 0.06, 0.993).normalize();
-    f.put_rot(Shape::CRYSTAL, Figure, [x, y + 2.0, z], [2.2, 3.4, 1.9], lean);
-    f.put_rot(Shape::CRYSTAL, Figure, [x + 1.3, y + 1.0, z - side * 0.5], [1.4, 2.2, 1.3], lean.conjugate());
+    f.put_rot(Shape::CRYSTAL, Figure, [x, y + 0.9, z], [2.2, 1.7, 1.9], lean);
+    f.put_rot(Shape::CRYSTAL, Figure, [x + 1.3, y + 0.5, z - side * 0.5], [1.4, 1.1, 1.3], lean.conjugate());
     // The wing slid down and leans against the plinth, on the side of the street.
     let foot = z - side * 3.6;
     let way = if f.rng.chance(0.5) { 1.0 } else { -1.0 };

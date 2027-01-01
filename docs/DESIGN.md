@@ -294,7 +294,7 @@ Worker threads generate the nearest missing chunks first. Uploads to the GPU are
 
 Most of the city in view stands behind a wall. Just before the city is drawn, its large blocks are drawn as depth only and made into a pyramid of depths. A compute shader then leaves out every piece that is wholly behind them, outside the view, or shrunk away (`cull.rs`). It looks at nothing but the picture being drawn and keeps the order of drawing, so the result is the same to the last bit, and tests check that.
 
-On arrival it leaves 1.5 of 4.6 million triangles, and adds 0.2 million for the walls. Whether that saves time depends on the card, so it is off (F10) until the two rounds of the measuring tour in a player's log say so.
+On arrival it leaves 1.5 of 4.6 million triangles, and adds 0.2 million for the walls. Whether that saves time depends on the card, so it is off (F10) until a log from a player says so: the measuring tour looks at every place twice, without and with it.
 
 What falls into the lamp's map and the two nearest shadow maps is chosen piece by piece too, on the processor, and always. For the lamp that leaves 0.09 of 0.77 million triangles. It costs a copy of every loaded piece in main memory, 40 bytes each.
 

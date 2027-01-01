@@ -243,7 +243,12 @@ impl Keeper {
                 while let Ok(newer) = receive.try_recv() {
                     text = newer;
                 }
-                failed.store(replace(&folder, &text, &mut known).is_err(), Ordering::Relaxed);
+                // Another program may have it open for a moment.
+                let done = (0..10).any(|n| {
+                    std::thread::sleep(std::time::Duration::from_millis(if n > 0 { 100 } else { 0 }));
+                    replace(&folder, &text, &mut known).is_ok()
+                });
+                failed.store(!done, Ordering::Relaxed);
             }
         });
         self.writer = Some((send, thread));
@@ -324,7 +329,13 @@ fn keep_copy(folder: &Path) -> bool {
 fn replace(folder: &Path, text: &str, known: &mut Option<Vec<u8>>) -> io::Result<()> {
     // The game can run twice, and people put older saves back while it runs.
     match fs::read(folder.join(FILE)) {
-        Ok(now) if known.as_ref() != Some(&now) && !keep_copy(folder) => return Err(ErrorKind::Other.into()),
+        Ok(now) if known.as_ref() != Some(&now) => {
+            if !keep_copy(folder) {
+                return Err(ErrorKind::Other.into());
+            }
+            // One copy is enough, however often the rest has to be tried.
+            *known = Some(now);
+        }
         Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
         _ => {}
     }
@@ -525,6 +536,17 @@ mod tests {
         keeper.put(&Save::default());
         drop(keeper);
         assert_eq!(fs::read_to_string(f.join(FILE)).unwrap(), some().write());
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_replaced_is_copied_only_once() {
+        let f = folder("once");
+        let (keeper, _) = Keeper::open(&f);
+        fs::write(f.join(FILE), some().write()).unwrap();
+        fs::create_dir(f.join("city.new")).unwrap();
+        keeper.put(&Save::default());
+        drop(keeper);
+        assert_eq!(files(&f), ["city-copy-1.txt", "city.new", "city.txt"]);
     }
 
     /// Otherwise the copy would be of an older state, and the last changes nowhere.

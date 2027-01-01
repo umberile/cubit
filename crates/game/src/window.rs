@@ -116,6 +116,9 @@ pub fn open(start: Start) -> Result<(), String> {
     let mut changes = Changes::open(log::folder().filter(|_| !measure).as_deref());
     let mut player = Player::at(&camera, style, changes.edits.clone());
     changes.resume(&mut player, &mut camera, resume);
+    if resume {
+        changes.greet();
+    }
     let now = Instant::now();
     let mut app = App {
         renderer: None,
@@ -458,9 +461,8 @@ impl App {
         let mut event = None;
         if let Some(tour) = self.tour.as_mut().filter(|t| t.hiding != renderer.is_hiding()) {
             if let Err(e) = renderer.set_hiding(tour.hiding) {
-                log::line(&format!("TOUR: finished early. Hiding stays off, because {e}"));
-                self.end_tour();
-                return Ok(self.measure);
+                log::line(&format!("TOUR: hiding stays off, because {e}"));
+                tour.cannot_hide();
             }
         }
         if let Some(tour) = &mut self.tour {
@@ -521,7 +523,7 @@ impl App {
             self.motion.forget();
         }
         if self.tour.is_none() {
-            self.changes.covered = paused;
+            self.changes.covered = paused || !self.captured;
             self.changes.follow(&self.player, &self.camera, self.flying);
         }
         self.motion.follow(&self.camera, dt);
@@ -562,7 +564,9 @@ impl App {
             closed,
         }, &page)?;
         self.note(now, ms);
-        if toured {
+        if let (true, Some(renderer)) = (toured, &self.renderer) {
+            let (w, h, mode) = renderer.screen();
+            log::line(&format!("TOUR: {w}x{h}, {mode}, resolution {:.0}", self.settings.resolution() * 100.0));
             self.end_tour();
             return Ok(self.measure);
         }

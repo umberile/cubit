@@ -1,6 +1,7 @@
 //! What can be touched. The body collides with the very triangles that are drawn, in every style, so
 //! there are no invisible walls and nothing to keep in step by hand.
 
+use crate::body::Body;
 use cubit_render::{solid_shapes, Corner};
 use cubit_world::city::is_open;
 use cubit_world::measure::{cell_at, cell_origin};
@@ -400,6 +401,14 @@ impl Solids {
         // Asking is no leak.
         self.leaks = leaks;
         fits && !inside && self.carry(&self.near, body)
+    }
+
+    /// The nearest height at which a body may stay, because another style can have its ground higher
+    /// or lower. Most of all in the foundations.
+    pub fn room_near(&mut self, feet: DVec3) -> Option<DVec3> {
+        let heights = (0..=360).flat_map(|i| [1.0, -1.0].map(|way| way * i as f64 * 0.05));
+        // A hair higher, or the ground itself would be in the way.
+        heights.map(|h| feet + DVec3::Y * (h + 0.005)).find(|at| self.has_room(&Body::standing(*at).capsule()))
     }
 
     /// Makes changes in these cells solid.
