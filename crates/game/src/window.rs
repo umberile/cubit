@@ -159,8 +159,12 @@ impl App {
         let elapsed = (now - self.titled).as_secs_f64();
         if elapsed > 0.5 {
             let p = self.camera.position;
+            let loading = match &self.next {
+                Some(next) => format!(" (loading {})", next.style.name()),
+                None => String::new(),
+            };
             window.set_title(&format!(
-                "cubit | {} | {:.0} fps, GPU {:.1} ms | {:.2} stadia from the gate, {:.0} m {} the street | {:.0} m/s | {}",
+                "cubit | {}{loading} | {:.0} fps, GPU {:.1} ms | {:.2} stadia from the gate, {:.0} m {} the street | {:.0} m/s | {}",
                 self.streamer.style.name(),
                 self.frames as f64 / elapsed,
                 renderer.stats.gpu_ms,

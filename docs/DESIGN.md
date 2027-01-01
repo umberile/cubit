@@ -137,15 +137,17 @@ There is a slower alternative. You can treat yourself with scavenged things, whi
 
 ### Art direction · Open
 
-The current picture is a placeholder that happens to be bright. The next milestone is a **style lab**: one scene, one camera path, five styles on keys 1 to 5. They differ in shape, material and light as well as color.
+Undecided on purpose. The **style lab** shows one scene in five styles, on keys 1 to 5. They share the floor plan and the viewpoints, and differ in shape, material and light as well as color. [STYLES.md](STYLES.md) explains how one is built.
+
+![Five styles seen from the same places](images/styles.jpg)
 
 | Style | Shapes | Materials | Light |
 |---|---|---|---|
-| **Basilica** | Arches, piers, ornament at every scale (today's look) | White stone, polished gold | Soft light from the centre, haze |
-| **Monolith** | Sheer masses, no ornament, impossible overhangs | One matte material | One hard light, shafts, true black shadow |
-| **Engraving** | The same masses, cut with deep relief | Ink and paper: hatching that follows the surface, after Doré | Light is where the lines stop |
-| **Lattice** | Faceted crystal, everything built from prisms | Translucent, refracting, lit from within | The structure is the lamp |
-| **Ossuary** | Grown and not built: ribs, sockets, no straight lines | Pearl, wax, bone, wet jasper | Dim, close, light passing through thin walls |
+| **Basilica** | Arches, piers, ornament at every scale | White stone, polished gold | Soft light from the centre, haze |
+| **Monolith** | Sheer masses, no ornament, impossible overhangs, two spheres held by nothing | One matte material | One hard light, shafts, true black shadow |
+| **Engraving** | Heavy masonry in deep relief, ranks of angels, prison machinery below | Ink and paper: hatching that follows the surface, after Doré | Light is where the lines stop |
+| **Lattice** | Faceted crystal, everything built from prisms. Each region has its own foundation gem | Translucent, refracting, lit from within | The structure is the lamp |
+| **Ossuary** | Grown and not built: ribs, sockets, stretched skin, no straight lines | Pearl, wax, bone, wet jasper | Dim, close, light passing through thin walls |
 
 The style may also be a mechanic. If the upper city and the underlayer end up in different styles, likeness could blend one into the other as you change.
 

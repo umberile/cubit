@@ -30,7 +30,7 @@ use targets::{Pipelines, Shadow, Targets, CASCADES, PUSH_STAGES, SHADOW_SIZE};
 
 const FRAMES: usize = 2;
 /// Room for two styles at once, while one replaces the other.
-const MAX_INSTANCES: u32 = 2_000_000;
+const MAX_INSTANCES: u32 = 2_500_000;
 const MAX_DRAWS: usize = 65_536;
 /// Most geometry copied to the GPU in one frame, so that streaming cannot cause a hitch.
 const UPLOAD_BYTES: usize = 4 << 20;
@@ -302,11 +302,12 @@ impl Renderer {
         self.uploads.is_empty()
     }
 
-    pub fn add_chunk(&mut self, style: Style, id: ChunkId, geometry: &ChunkGeometry) {
+    /// False if there was no room, in which case the chunk can be offered again later.
+    pub fn add_chunk(&mut self, style: Style, id: ChunkId, geometry: &ChunkGeometry) -> bool {
         self.remove_chunk(style, id);
         let len = geometry.pieces.len() as u32;
         if len == 0 {
-            return;
+            return true;
         }
         assert!(len as usize * size_of::<Instance>() <= UPLOAD_BYTES, "{id:?} is too detailed to upload");
         let Some(start) = self.pool.alloc(len) else {
@@ -314,7 +315,7 @@ impl Renderer {
                 eprintln!("The instance buffer is full; some of the city will be missing.");
                 self.warned_full = true;
             }
-            return;
+            return false;
         };
         let packed = geometry
             .pieces
@@ -339,6 +340,7 @@ impl Renderer {
                 ready: false,
             },
         );
+        true
     }
 
     /// Forgets everything belonging to a style.
@@ -411,7 +413,8 @@ impl Renderer {
             let timed = self.gpu.tick > 0.0;
             if timed {
                 d.cmd_reset_query_pool(cmd, timer, 0, 2);
-                d.cmd_write_timestamp2(cmd, vk::PipelineStageFlags2::TOP_OF_PIPE, timer, 0);
+                // Starts once the frame before has finished, or its work would be counted here too.
+                d.cmd_write_timestamp2(cmd, vk::PipelineStageFlags2::ALL_COMMANDS, timer, 0);
             }
             self.upload(cmd, slot);
             let draws = self.prepare(view, slot);
@@ -621,7 +624,7 @@ impl Renderer {
                 let in_light = |n: &Near| {
                     let over = |axis: Vec3, at: f32| (n.mid.dot(axis) - at).abs() < radius + n.half.dot(axis.abs());
                     // Details are smaller than a texel in the wide cascades.
-                    n.tier + i <= CASCADES - 1 && over(side, x) && over(top, y)
+                    n.tier + i < CASCADES && over(side, x) && over(top, y)
                 };
                 // Glass casts no shadow.
                 list.shadows.push(pass(&in_light, &|s| !is_glass(s), i > 0));

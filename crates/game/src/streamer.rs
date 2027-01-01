@@ -91,8 +91,8 @@ impl Streamer {
         for (id, geometry) in self.results.try_iter() {
             self.pending.remove(&id);
             // It may have been outrun while it was being generated.
-            if id.distance(camera) <= TIERS[id.tier as usize].radius * KEEP {
-                renderer.add_chunk(self.style, id, &geometry);
+            let near = id.distance(camera) <= TIERS[id.tier as usize].radius * KEEP;
+            if near && renderer.add_chunk(self.style, id, &geometry) {
                 self.loaded.insert(id);
             }
         }

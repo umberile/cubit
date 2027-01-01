@@ -66,6 +66,8 @@ void main() {
     uint material = (inTag >> 8) & 0xffu;
     float seed = float(inTag >> 16) / 65535.0;
     vec3 N = normalize(inNormal);
+    // Taken here because derivatives are only defined where all neighbouring pixels compute them.
+    vec3 flatN = cross(dFdx(inPos), dFdy(inPos));
     vec3 V = -normalize(inPos);
     float dist = length(inPos);
     float height = F.height + inPos.y;
@@ -234,7 +236,6 @@ void main() {
         vec2 tilt = normalize(inLocalNormal).xy;
         light = min(light, 1.0) * (0.70 + 0.55 * dot(tilt, vec2(0.8, 0.6)));
         // That roundness is only painted on. The last pass must not draw a crease at every feather.
-        vec3 flatN = cross(dFdx(inPos), dFdy(inPos));
         N = dot(flatN, flatN) > 1e-12 ? normalize(flatN) * (dot(flatN, V) < 0.0 ? -1.0 : 1.0) : N;
     }
     if (material == LIGHT) {

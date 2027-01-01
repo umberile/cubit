@@ -13,13 +13,15 @@ A window, a free camera and one slice of the city.
 - [x] Pictures without a window (`--shot`), for checking changes automatically
 - [ ] Frame rate measured on a real graphics card
 
-## M1: Style lab · next
+## M1: Style lab · waiting for a choice
 
 One scene and five 3D styles you can switch between while standing in it: Basilica, Monolith, Engraving, Lattice and Ossuary. See [the design doc](DESIGN.md#art-direction--open).
 
-- Shape sets, materials and lighting become data that a style can replace
-- The same camera path in every style, and a side-by-side picture of all five
-- Timing on screen, for the CPU and GPU
+- [x] A style can replace shapes, materials, light and air
+- [x] Shadows from a distant light, and glass that bends what is behind it
+- [x] Five styles, the same viewpoints, switching in place
+- [x] Frame rate and GPU time in the title bar
+- [ ] Measured on a real graphics card
 
 **Done when** you have picked a direction.
 

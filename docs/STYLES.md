@@ -27,7 +27,8 @@ These things stay the same in every style, because the player stands on them:
 ## Pieces
 
 A piece is a shape stretched to a box, with a rotation, a material number (0-255, yours to define)
-and a random seed. Slots 0-3 are shared shapes. Slots from `Shape::OWN` to 15 are yours: fill them
+and a random seed. Slots 0-3 are shared shapes,
+which a style may also replace for itself. Slots from `Shape::OWN` to 15 are yours: fill them
 in `Look::shapes` with `ShapeSet::define`. Meshes stay within -1..1, wind counter-clockwise seen from
 outside, and can carry smooth or flat normals. `define_far` gives a cheaper one for the distance.
 
@@ -42,7 +43,8 @@ Budgets, per view: under 600,000 pieces, under 15 million triangles including sh
 ## Shading
 
 `common.glsl` has the frame data `F`, noise, and the simulation's `powerAt` and `insideAt`. Positions
-are metres relative to the camera; `F.camera` helps to get world positions, modulo a large period.
+are metres relative to the camera. For patterns fixed to the world, add `F.inward`, `F.height` and
+`F.across`, which say where the camera is, or use the shape's own coordinates.
 `surface.frag` writes linear HDR colour (alpha 1 exempts a surface from ambient occlusion) and the
 normal. `shadow.glsl` gives `sunlit`, `sunlitAir` for shafts of light, and `solidTowardsSun` for light
 soaking through thin walls. `tone.glsl` gives `toScreen`. Shadow maps need `Look::sun`.

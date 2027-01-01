@@ -57,6 +57,8 @@ fn run() -> Result<(), String> {
                     .split_once('x')
                     .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
                     .filter(|&(w, h): &(u32, u32)| (16..=8192).contains(&w) && (16..=8192).contains(&h))
+                    // More than 8K takes more memory than a 6 GB card has.
+                    .filter(|&(w, h)| w * h <= 7680 * 4320)
                     .ok_or(format!("{text} is not a usable size\n\n{HELP}"))?;
             }
             "--no-lamp" => lamp = false,
