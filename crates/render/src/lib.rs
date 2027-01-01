@@ -954,9 +954,10 @@ impl Renderer {
 
         pass(p.occlusion, t.occlusion_set, of(&t.ao), false, 0.0);
         readable(t.ao.raw);
+        let bright = if look.gilded { 2.0 } else { 1.0 };
         for i in 0..t.bloom.len() {
             let source = if i == 0 { t.color_set } else { t.bloom_sets[i - 1] };
-            pass(p.bloom_down, source, of(&t.bloom[i]), false, if i == 0 { 1.0 } else { 0.0 });
+            pass(p.bloom_down, source, of(&t.bloom[i]), false, if i == 0 { bright } else { 0.0 });
             readable(t.bloom[i].raw);
         }
         for i in (0..t.bloom.len() - 1).rev() {

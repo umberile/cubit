@@ -13,6 +13,7 @@ pub fn look() -> Look {
         // High in the south-east: it rakes the outer wall, and crosses the nave from left to
         // right for someone walking in. The generator cuts its openings for this direction.
         hand: None,
+        gilded: false,
         sun: Some(Vec3::new(0.35, 0.75, 0.55)),
         shapes,
     }

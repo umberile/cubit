@@ -6,7 +6,11 @@ layout(location = 0) in vec2 inUv;
 layout(location = 0) out vec3 outColor;
 
 vec3 tap(vec2 uv) {
-    vec3 c = min(textureLod(source, uv, 0.0).rgb, vec3(40.0));
+    vec4 found = textureLod(source, uv, 0.0);
+    // Refined Engraving keeps lines in its colours, and gold as a negative alpha. Only gold glows,
+    // and hardly when it is faint.
+    if (push.params.x > 1.5) return vec3(pow(clamp(-found.a, 0.0, 1.0), 3.0));
+    vec3 c = min(found.rgb, vec3(40.0));
     // Only the first step: keep what is brighter than its surroundings should be, without fireflies.
     if (push.params.x > 0.0) {
         float l = max(c.r, max(c.g, c.b));

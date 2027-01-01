@@ -11,6 +11,7 @@ pub fn look() -> Look {
         surface: spirv!("refined_surface.frag"),
         air: spirv!("refined_air.frag"),
         hand: Some(spirv!("refined_hand.frag")),
+        gilded: true,
         ..engraving::look()
     }
 }

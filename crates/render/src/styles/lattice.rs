@@ -30,6 +30,7 @@ pub fn look() -> Look {
             shapes: &[shape::CLEAR_PRISM, shape::CLEAR_SPIRE, shape::CLEAR_OCTA, shape::CLEAR_SLAB],
         }),
         hand: None,
+        gilded: false,
         sun: None,
         shapes,
     }

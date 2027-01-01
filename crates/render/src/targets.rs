@@ -29,6 +29,7 @@ pub struct StylePipelines {
     pub glass: Option<vk::Pipeline>,
     pub air: vk::Pipeline,
     pub hand: Option<vk::Pipeline>,
+    pub gilded: bool,
 }
 
 pub struct Pipelines {
@@ -107,6 +108,7 @@ impl Pipelines {
                         Some(shader) => Some(build(spirv!("hand.vert"), Some(shader), &[HDR, NORMAL], Kind::Scene)?),
                         None => None,
                     },
+                    gilded: look.gilded,
                 });
             }
             Ok(Pipelines {

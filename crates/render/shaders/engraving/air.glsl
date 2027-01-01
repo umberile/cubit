@@ -123,14 +123,20 @@ void main() {
 #ifdef REFINED
     // There is no air in the void to thin it.
     pigment = mix(pigment, FAR_INK, sky || gone ? 0.0 : 0.75 * smoothstep(700.0, 2600.0, dist));
-    float gold = sky || gone && !outside ? 0.0 : sat(-surface.a) * (1.0 - 0.75 * veil);
+    float gold = sky || gone && !outside ? 0.0 : sat(-surface.a);
     if (gold > 0.0) {
         // It catches the light at the heart of the city as you move.
         vec3 r = reflect(dir, normalAt(at));
         float shine = pow(sat(-r.x), 12.0) + 0.5 * pow(sat(dot(r, F.sun)), 10.0);
         paper = mix(paper, goldLeaf(surface.r, shine), gold);
-        ink *= 1.0 - 0.35 * gold;
+        paper = mix(paper, vec3(1.0, 0.64, 0.17), 0.40 * gold);
+        ink *= 1.0 - 0.45 * gold;
     }
+    // Gold glows a little: the parchment beside it turns warm, and so does the ink, as if lit from
+    // behind. Parchment is nearly as bright as the screen can be, so it is tinted more than lit.
+    float glow = (1.0 - exp(-1.7 * textureLod(bloomTex, inUv, 0.0).r)) * (1.0 - gold) * (1.0 - F.closed);
+    paper = mix(paper, vec3(1.0, 0.68, 0.22), 0.50 * glow);
+    pigment += vec3(0.34, 0.17, 0.025) * glow;
 #endif
     outColor = vec4(toScreen(mix(paper, pigment, ink * 0.985)), 1.0);
 }

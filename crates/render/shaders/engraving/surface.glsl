@@ -303,7 +303,8 @@ void main() {
 #endif
     }
 #ifdef REFINED
-    if (gold > 0.0) red = -gold;
+    // Far away the air takes the colour out of it, and with that its glow.
+    if (gold > 0.0) red = -gold * mix(0.25, 1.0, exp(-pow(length(inPos) / 1400.0, 2.0)));
 #else
     const float kind = 3.0;   // not read
 #endif

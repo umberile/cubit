@@ -31,6 +31,7 @@ pub fn look() -> Look {
         glass: None,
         // High and far down the nave, a little to the south: light rakes along the northern wall.
         hand: None,
+        gilded: false,
         sun: Some(Vec3::new(-0.46, 0.82, 0.17)),
         shapes,
     }

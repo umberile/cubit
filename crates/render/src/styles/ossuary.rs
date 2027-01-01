@@ -18,6 +18,7 @@ pub fn look() -> Look {
         glass: None,
         // Nearly along the nave, or the side walls would keep all of it out.
         hand: None,
+        gilded: false,
         sun: Some(Vec3::new(-0.74, 0.67, 0.045)),
         shapes,
     }

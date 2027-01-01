@@ -8,6 +8,7 @@ pub fn look() -> Look {
         air: spirv!("basilica_air.frag"),
         glass: None,
         hand: None,
+        gilded: false,
         sun: None,
         shapes: |_, _| {},
     }

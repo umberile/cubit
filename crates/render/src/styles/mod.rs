@@ -28,6 +28,8 @@ pub struct Look {
     pub glass: Option<Glass>,
     /// Shades the player's hands. Only the style the game is made in has any.
     pub hand: Option<&'static [u8]>,
+    /// What glows is the gold, which is a negative alpha, and not whatever is brightest.
+    pub gilded: bool,
     /// Direction towards a distant light that casts shadows. Need not be normalised.
     pub sun: Option<Vec3>,
     /// Fills the style's own shape slots, from `Shape::OWN`.

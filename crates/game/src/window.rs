@@ -53,7 +53,8 @@ struct App {
     /// Long frames written to the log so far.
     hitches: u32,
     was_full: bool,
-    was_loading: bool,
+    /// Since when something has been missing.
+    loading: Option<Instant>,
     leaks: u32,
     held: HashSet<KeyCode>,
     captured: bool,
@@ -100,7 +101,7 @@ pub fn open(start: Start) -> Result<(), String> {
         tallied: now,
         hitches: 0,
         was_full: false,
-        was_loading: true,
+        loading: Some(now),
         leaks: 0,
         held: HashSet::new(),
         captured: false,
@@ -363,11 +364,13 @@ impl App {
         const MOST_HITCHES: u32 = 100;
         let Some(renderer) = &self.renderer else { return };
         let loading = !self.streamer.is_settled() || !renderer.is_settled();
-        if self.was_loading && !loading {
+        // What comes in a moment while walking is not worth a line.
+        let took = self.loading.filter(|_| !loading).map_or(0.0, |since| (now - since).as_secs_f32());
+        if took > 1.0 {
             let (w, h, mode) = renderer.screen();
-            log::line(&format!("everything around is loaded. {w}x{h}, {mode}, {} MB of graphics memory", renderer.memory()));
+            log::line(&format!("everything around is loaded, after {took:.1} s. {w}x{h}, {mode}, {} MB of graphics memory", renderer.memory()));
         }
-        self.was_loading = loading;
+        self.loading = loading.then(|| self.loading.unwrap_or(now));
         if renderer.is_full() && !self.was_full {
             self.was_full = true;
             log::line("FULL: some of the city does not fit and is missing");

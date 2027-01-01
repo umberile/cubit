@@ -177,6 +177,7 @@ What follows from it:
 
 - Gold never marks loot, goals or buttons, and crimson is never decoration. Menus and signs obey the same table.
 - No other color enters the city without a reason as strong as these four. The gemstone foundations will each need an answer to this.
+- Gold glows, slightly: the paper and ink beside it turn warm. Nothing else on the page gives light, and distance takes the glow away.
 - Gold stays rare. If a place has a lot of it, something has happened there.
 
 ### Golden seams · Proposed
@@ -277,7 +278,7 @@ crates/game     window, input, the player's body and hands, the log, and later a
 | **Vast but boring.** The usual failure of procedural worlds. | One foundation done well before a second. Landmarks by hand. Scale is a mood and needs events inside it. |
 | **Custom engine swallows the game.** | Every milestone ends in something playable. No engine feature without a use in the current milestone. |
 | **Blinding white hurts to look at.** | Exposure is a setting from the start. Kept districts get visual rest. Test with real people. |
-| **Performance is unproven.** So far it has only run on a software renderer. A typical view is about 11 million triangles. | Players can send a log with measurements from a fixed tour (F12). Culling hidden geometry on the GPU is the planned remedy. |
+| **Performance on the slowest card we support.** An RTX 4060 laptop draws 74 to 196 frames a second at 1920x1009. A GTX 1660 is expected to reach about half of that. Shadows are the largest part, at more than 40%. | Keep shadows that have not changed instead of drawing them again every frame. Players can send a log with measurements from a fixed tour (F12). Culling hidden geometry on the GPU is the planned remedy. |
 | **Losing abilities feels like punishment.** | Every step must be tempting. Prototype likeness early, with only three steps. |
 | **Religious source material.** | Take it seriously. The city is sincere, never a joke about faith. |
 
