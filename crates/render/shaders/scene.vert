@@ -36,5 +36,6 @@ void main() {
     outHalf = inst.halfSize;
     outTag = inst.tag;
     int camera = int(push.params.x);
-    gl_Position = (camera == 0 ? F.viewProj : F.shadowProj[camera - 1]) * vec4(outPos, 1.0);
+    mat4 proj = camera == 0 ? F.viewProj : camera == 5 ? F.lampProj : F.shadowProj[min(camera - 1, 3)];
+    gl_Position = proj * vec4(outPos, 1.0);
 }

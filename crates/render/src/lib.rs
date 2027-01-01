@@ -34,7 +34,7 @@ use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 use styles::look;
 use shadows::Shadows;
-use targets::{Pipelines, Shadow, Targets, CASCADES, PUSH_STAGES};
+use targets::{Pipelines, Shadow, Targets, CASCADES, LAMP_LAYER, PUSH_STAGES};
 
 const FRAMES: usize = 2;
 /// Moments timed in every frame: the start, and the end of each stage.
@@ -52,6 +52,18 @@ const HAND_FOV: f32 = 0.96;
 /// Beyond this distance a tier uses the far version of its shapes.
 const FAR_SHAPES: [f32; TIERS.len()] = [1500.0, 700.0, 200.0];
 
+/// A light that shines one way, like a torch. Both are relative to the camera.
+#[derive(Clone, Copy, Debug)]
+pub struct Lamp {
+    pub at: Vec3,
+    pub aim: Vec3,
+}
+
+/// How wide the lamp's own view is, and how far it throws shadows. Both must cover what `lampOn` in
+/// shadow.glsl lights.
+const LAMP_VIEW: f32 = 1.34;
+const LAMP_REACH: f32 = 260.0;
+
 /// A point of view.
 #[derive(Clone, Copy, Debug)]
 pub struct View {
@@ -62,7 +74,8 @@ pub struct View {
     pub fov_y: f32,
     pub time: f32,
     pub exposure: f32,
-    pub lamp: bool,
+    /// The light you carry, if it is lit.
+    pub lamp: Option<Lamp>,
     /// How the camera turns (radians per second around each axis) and moves (metres per second).
     pub turn: Vec3,
     pub velocity: Vec3,
@@ -129,6 +142,9 @@ struct FrameData {
     closed: f32,
     seam_state: [[f32; 2]; SEAMS],
     seams: [[[f32; 4]; 24]; SEAMS],
+    lamp_at: [f32; 3],
+    lamp_aim: [f32; 3],
+    lamp_proj: [f32; 16],
     /// Keeps the size a multiple of eight.
     pad: f32,
 }
@@ -706,8 +722,25 @@ impl Renderer {
         } else {
             self.shadows.clear();
         }
+        // The lamp moves with you, so its map is new in every frame. Without a lamp it is only wiped.
+        let mut lamp_proj = Mat4::IDENTITY;
+        if sun.is_some() && view.lamp.is_none() {
+            list.shadows.push((LAMP_LAYER, 0..0));
+        }
+        if let (Some(lamp), Some(_)) = (view.lamp, sun) {
+            let over = if lamp.aim.y.abs() > 0.99 { Vec3::X } else { Vec3::Y };
+            lamp_proj = Mat4::perspective_rh(LAMP_VIEW, 1.0, 0.1, LAMP_REACH) * Mat4::look_to_rh(lamp.at, lamp.aim, over);
+            let (side, tan) = (lamp.aim.cross(over).normalize(), (LAMP_VIEW * 0.5).tan());
+            let top = side.cross(lamp.aim);
+            let planes = [lamp.aim * tan - side, lamp.aim * tan + side, lamp.aim * tan - top, lamp.aim * tan + top];
+            let in_light = |n: &Near| {
+                n.distance < LAMP_REACH && planes.iter().all(|p| (n.mid - lamp.at).dot(*p) + n.half.dot(p.abs()) > 0.0)
+            };
+            let range = pass(&in_light, &|s| !is_glass(s), false, 0.0);
+            list.shadows.push((LAMP_LAYER, range));
+        }
         self.arrived.clear();
-        stats.shadows = list.shadows.len();
+        stats.shadows = list.shadows.iter().filter(|s| s.0 != LAMP_LAYER).count();
         stats.draws = draws.len();
         self.stats = stats;
 
@@ -733,7 +766,7 @@ impl Renderer {
             time: view.time,
             size: [extent.width as f32, extent.height as f32],
             exposure: view.exposure,
-            lamp: view.lamp as u32 as f32,
+            lamp: view.lamp.is_some() as u32 as f32,
             vertices: self.vertices.as_ref().unwrap().address,
             instances: self.instances.as_ref().unwrap().address,
             draws: f.draws.address,
@@ -747,6 +780,9 @@ impl Renderer {
             closed: view.closed,
             seam_state: view.hands.map_or([[0.0; 2]; SEAMS], |h| h.seams),
             seams: self.hands.seams,
+            lamp_at: view.lamp.map_or(Vec3::ZERO, |l| l.at).into(),
+            lamp_aim: view.lamp.map_or(forward, |l| l.aim).into(),
+            lamp_proj: lamp_proj.to_cols_array(),
             pad: 0.0,
         };
         f.data.mapped()[..size_of::<FrameData>()].copy_from_slice(bytemuck::bytes_of(&data));

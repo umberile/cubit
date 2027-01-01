@@ -1,0 +1,12 @@
+[package]
+name = "cubit-sound"
+description = "Everything you hear in cubit, calculated as it plays."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+cpal = "0.18"

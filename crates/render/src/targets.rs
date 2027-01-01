@@ -19,6 +19,9 @@ const BINDINGS: u32 = 7;
 /// Shadow map size and number of cascades. The count is also written in the shaders.
 pub const SHADOW_SIZE: u32 = 2048;
 pub const CASCADES: usize = 4;
+/// The last layer of the shadow map belongs to the lamp.
+pub const LAMP_LAYER: usize = CASCADES;
+const SHADOW_LAYERS: u32 = CASCADES as u32 + 1;
 /// A pointer to the frame's data, then one `vec4`.
 pub const PUSH_SIZE: u32 = 24;
 pub const PUSH_STAGES: vk::ShaderStageFlags =
@@ -364,9 +367,9 @@ impl Shadow {
             vk::Extent2D { width: SHADOW_SIZE, height: SHADOW_SIZE },
             vk::SampleCountFlags::TYPE_1,
             vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
-            CASCADES as u32,
+            SHADOW_LAYERS,
         )?;
-        let layers = (0..CASCADES as u32)
+        let layers = (0..SHADOW_LAYERS)
             .map(|i| gpu.array_view(image.raw, DEPTH, i, 1, false))
             .collect::<Fallible<_>>()?;
         Ok(Shadow { image, layers })

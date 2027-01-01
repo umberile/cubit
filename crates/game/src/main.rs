@@ -3,7 +3,9 @@
 
 mod body;
 mod camera;
+mod ears;
 mod hands;
+mod lamp;
 mod log;
 mod player;
 mod shot;
@@ -31,6 +33,7 @@ cubit
         --no-lamp            put out the lamp
         --hands POSE         show your hands: idle, run, fall, climb, look
         --gold N --wounds N  how many of their wounds are closed with gold, and how many are open
+  cubit --sound FILE.wav     write down what a walk into the dark sounds like
 ";
 
 fn main() {
@@ -69,6 +72,11 @@ fn run() -> Result<(), String> {
                     .into_iter()
                     .find(|s| s.name().split(' ').next().unwrap().eq_ignore_ascii_case(&name))
                     .ok_or(format!("There is no style called {name}\n\n{HELP}"))?;
+            }
+            "--sound" => {
+                let path = value("a file name")?;
+                let save = || cubit_sound::write_wav(&mut std::io::BufWriter::new(std::fs::File::create(&path)?), &cubit_sound::demo());
+                return save().map_err(|e| format!("Could not write {path}: {e}"));
             }
             "--shot" => shot = Some(value("a file name")?),
             "--size" => {

@@ -2,10 +2,13 @@
 
 use crate::body::{Stance, Wish};
 use crate::camera::{Camera, Motion, VIEWS};
+use crate::ears::Ears;
+use crate::lamp;
 use crate::log::{self, Tally};
 use crate::player::{Event, Player};
 use crate::{shot::summary, streamer::Streamer, tour::Tour};
 use cubit_render::{Renderer, View};
+use cubit_sound::Cue;
 use cubit_world::{measure::HALF_CITY, Style, STADION};
 use glam::Vec3;
 use std::collections::HashSet;
@@ -43,6 +46,8 @@ struct App {
     /// Space was pressed since the last frame.
     jump: bool,
     lamp: bool,
+    carried: lamp::Carried,
+    ears: Ears,
     tour: Option<Tour>,
     /// Close when the tour is over.
     measure: bool,
@@ -93,6 +98,8 @@ pub fn open(start: Start) -> Result<(), String> {
         flying,
         jump: false,
         lamp,
+        carried: lamp::Carried::new(camera.forward()),
+        ears: Ears::default(),
         tour: None,
         measure,
         size,
@@ -124,6 +131,7 @@ impl App {
         let handle = window.window_handle().map_err(|e| e.to_string())?.as_raw();
         let renderer = Renderer::for_window(display, handle, size.width, size.height)?;
         log::hardware(renderer.hardware());
+        self.ears.open();
         self.renderer = Some(renderer);
         self.window = Some(window);
         // Creating all that is not a frame.
@@ -185,6 +193,7 @@ impl App {
             KeyCode::KeyH => self.player.looking = !self.player.looking,
             KeyCode::KeyG => {
                 if self.player.mend() {
+                    self.ears.cue(Cue::Mend);
                     log::line(&format!("mended. Seams of gold: {}", self.player.wounds.gold()));
                 }
             }
@@ -196,6 +205,7 @@ impl App {
                 log::line(if self.flying { "left the body" } else { "back in the body" });
             }
             KeyCode::KeyF => self.lamp = !self.lamp,
+            KeyCode::KeyM => self.ears.muted = !self.ears.muted,
             KeyCode::F11 => {
                 if let Some(w) = &self.window {
                     let full = w.fullscreen().is_none().then_some(Fullscreen::Borderless(None));
@@ -256,6 +266,7 @@ impl App {
         let jump = std::mem::take(&mut self.jump);
         let before = self.camera.position;
         let mut toured = false;
+        let mut event = None;
         if let Some(tour) = &mut self.tour {
             let settled = self.streamer.is_settled() && renderer.is_settled() && self.next.is_none();
             match tour.follow(ms, settled, &renderer.stats) {
@@ -269,7 +280,8 @@ impl App {
             let (ahead, right) = (Vec3::new(-cos, 0.0, sin), Vec3::new(-sin, 0.0, -cos));
             let walk = (ahead * push.z + right * push.x).clamp_length_max(1.0);
             let wish = Wish { walk, run: fast, jump, climb: self.held.contains(&KeyCode::Space) };
-            match self.player.step(&wish, dt as f32) {
+            event = self.player.step(&wish, dt as f32);
+            match event {
                 Some(Event::Broke(speed)) => log::line(&format!(
                     "broke: landed at {speed:.0} m/s, {:.0} m from street level. Open wounds: {}, seams of gold: {}",
                     self.player.body.feet.y,
@@ -304,14 +316,21 @@ impl App {
         }
         let time = (now - self.start).as_secs_f32();
         let closed = if self.flying { 0.0 } else { self.player.closed() };
+        let forward = self.camera.forward();
+        let (pace, strides) = match self.player.body.stance {
+            Stance::Ground if !self.flying => (self.player.body.velocity.length(), self.player.strides),
+            _ => (0.0, self.player.strides),
+        };
+        self.carried.follow(forward, pace, dt as f32);
+        self.ears.follow(self.camera.position, (!self.flying).then_some((&self.player, event)), dt as f32);
         renderer.render(&View {
             style: self.streamer.style,
             position: self.camera.position,
-            forward: self.camera.forward(),
+            forward,
             fov_y: FOV_Y,
             time,
             exposure: EXPOSURE * (1.0 - closed),
-            lamp: self.lamp,
+            lamp: self.lamp.then(|| self.carried.light(strides, time, lamp::axes(forward))),
             turn: self.motion.turn,
             velocity: self.motion.velocity,
             hands: (!self.flying).then(|| self.player.hands(time)),
@@ -415,7 +434,12 @@ impl ApplicationHandler for App {
                     r.resize(size.width, size.height);
                 }
             }
-            WindowEvent::Focused(false) => self.capture(false),
+            WindowEvent::Focused(here) => {
+                self.ears.away = !here;
+                if !here {
+                    self.capture(false);
+                }
+            }
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
                 self.capture(true)
             }

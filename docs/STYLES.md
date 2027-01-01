@@ -49,7 +49,7 @@ Budgets, per view: under 600,000 pieces, under 15 million triangles including sh
 are metres relative to the camera. For patterns fixed to the world, add `F.inward`, `F.height` and
 `F.across`, which say where the camera is, or use the shape's own coordinates.
 `surface.frag` writes linear HDR colour (alpha 1 exempts a surface from ambient occlusion) and the
-normal. `shadow.glsl` gives `sunlit`, `sunlitAir` for shafts of light, and `solidTowardsSun` for light
+normal. `shadow.glsl` gives `sunlit`, `lampOn` for the lamp in your hand, `sunlitAir` for shafts of light, and `solidTowardsSun` for light
 soaking through thin walls. `tone.glsl` gives `toScreen`. `F.turn` and
 `F.velocity` say how the camera moves, for fine patterns that should hide in motion. Shadow maps need `Look::sun`.
 

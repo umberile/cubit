@@ -6,7 +6,7 @@ It runs on its own engine, written in Rust and Vulkan for this game alone.
 
 ![Six styles seen from the same places](docs/images/styles.jpg)
 
-**Status: very early.** You can walk, climb and fall through one slice of the city, and look at your hands. The game will look like an antique engraving: ink on parchment, with gold and crimson where they mean something. That is style 6, and it starts there. The five other styles it was chosen from are on keys 1 to 5. There is nothing to do there yet.
+**Status: very early.** You can walk, climb and fall through one slice of the city, look at your hands, and hear yourself breathe. The game will look like an antique engraving: ink on parchment, with gold and crimson where they mean something. That is style 6, and it starts there. The five other styles it was chosen from are on keys 1 to 5. There is nothing to do there yet.
 
 ![Two engraved hands held up in the street of the city. One wound is half black ink and half gold](docs/images/hands.jpg)
 
@@ -39,6 +39,7 @@ The first build takes a few minutes.
 | H | Look at your hands |
 | G | Be mended: a black scar turns to gold. It stands in for an angel until there are angels |
 | F | Lamp |
+| M | Sound on / off. It is also silent while another window is in front |
 | V | Leave your body and fly, or come back to it. In flight, Space and Ctrl go up and down, Shift is ten times faster and the mouse wheel changes the speed |
 | 1 to 6 | Style: Basilica, Monolith, Engraving, Lattice, Ossuary, Refined Engraving |
 | F1 to F5 | Jump to a view: arrival, gate, nave, below, outside. All but the first are in mid-air, so you fly there |
@@ -57,13 +58,13 @@ It holds no names, no folders and nothing else about your computer. It is plain 
 
 ## Working on it
 
-`cubit --shot picture.png --style lattice --view below` draws a single picture without opening a window. `cubit --help` lists the rest.
+`cubit --shot picture.png --style lattice --view below` draws a single picture without opening a window. `cubit --sound walk.wav` writes down what a walk into the dark sounds like. `cubit --help` lists the rest.
 
 ```
 cargo test --release
 ```
 
-It also builds and runs on Linux, which is used for testing. Set `CUBIT_VALIDATE=1` to turn on Vulkan's validation layer if it is installed.
+It also builds and runs on Linux, without sound, which is used for testing. Set `CUBIT_VALIDATE=1` to turn on Vulkan's validation layer if it is installed.
 
 The city is generated, and it has to be identical for everyone. One test fingerprints it. If you change the generator on purpose, update the number in `crates/world/tests/city.rs`.
 

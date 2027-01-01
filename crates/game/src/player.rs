@@ -38,6 +38,10 @@ pub struct Player {
     pub looking: bool,
     /// How much shorter you are because you lie on the ground, in metres.
     lying: f32,
+    /// Steps taken. Hands, lamp and footsteps all keep time with it.
+    pub strides: f32,
+    /// How fast the last step ended on the ground, if that is where it ended.
+    pub landed: Option<f32>,
 }
 
 impl Player {
@@ -54,6 +58,8 @@ impl Player {
             shows: 0.0,
             looking: false,
             lying: 0.0,
+            strides: 0.0,
+            landed: None,
         }
     }
 
@@ -71,8 +77,10 @@ impl Player {
 
     pub fn step(&mut self, wish: &Wish, dt: f32) -> Option<Event> {
         let mut event = None;
+        let walked = self.body.walked;
         let wish = if self.down.is_some_and(|t| t < MOVES) { Wish::default() } else { *wish };
-        if let Some(speed) = self.body.step(&mut self.solids, &wish, dt).filter(|s| *s > BREAKS) {
+        self.landed = self.body.step(&mut self.solids, &wish, dt);
+        if let Some(speed) = self.landed.filter(|s| *s > BREAKS) {
             event = Some(Event::Broke(speed));
         } else if self.body.is_lost() && !self.lost {
             self.lost = true;
@@ -110,6 +118,8 @@ impl Player {
             _ => Doing::Idle,
         };
         let pace = if self.body.stance == Stance::Ground { pace } else { 0.0 };
+        // A step is longer at a run.
+        self.strides += (self.body.walked - walked).max(0.0) / (0.45 + 0.24 * pace);
         self.motion.follow(self.doing, pace, self.body.climbed, dt);
         event
     }
@@ -125,7 +135,7 @@ impl Player {
     }
 
     pub fn hands(&self, time: f32) -> Hands {
-        self.wounds.on(self.motion.poses(self.body.walked, time, self.doing))
+        self.wounds.on(self.motion.poses(self.strides, time, self.doing))
     }
 }
 

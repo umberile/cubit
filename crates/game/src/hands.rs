@@ -129,13 +129,12 @@ impl Motion {
         self.sway += (pace.min(8.5) - self.sway) * (1.0 - (-dt / 0.15).exp());
     }
 
-    /// `walked` is in metres, `time` in seconds.
-    pub fn poses(&self, walked: f32, time: f32, doing: Doing) -> [HandPose; 2] {
+    /// `strides` counts steps, `time` is in seconds.
+    pub fn poses(&self, strides: f32, time: f32, doing: Doing) -> [HandPose; 2] {
         let mut poses = self.poses;
         for (i, p) in poses.iter_mut().enumerate() {
             let side = i as f32 * std::f32::consts::PI;
-            // A step is longer at a run.
-            let stride = (walked * std::f32::consts::PI / (0.65 + 0.09 * self.sway) + side).sin();
+            let stride = (strides * std::f32::consts::PI + side).sin();
             let much = self.sway / 8.5;
             let breath = (time * 1.5 + side * 0.15).sin() * 0.0022;
             let swing = Vec3::new(0.0, stride * 0.050 * much.sqrt() * much + breath, -stride * 0.045 * much);

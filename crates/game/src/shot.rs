@@ -1,6 +1,6 @@
 //! Pictures without a window: for checking changes, and for machines with no screen.
 
-use crate::{camera::Camera, streamer::Streamer, window::EXPOSURE, window::FOV_Y};
+use crate::{camera::Camera, lamp, streamer::Streamer, window::EXPOSURE, window::FOV_Y};
 use cubit_render::{Hands, Renderer, View};
 use cubit_world::Style;
 use std::{fs::File, io::BufWriter, time::Duration};
@@ -25,7 +25,7 @@ pub fn take(
         fov_y: 0.1,
         time: 3.0,
         exposure: EXPOSURE,
-        lamp,
+        lamp: lamp.then(|| lamp::still(camera.forward())),
         turn: glam::Vec3::Y * turning,
         velocity: glam::Vec3::ZERO,
         hands: None,

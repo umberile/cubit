@@ -30,9 +30,9 @@ One scene and six 3D styles you can switch between while standing in it: Basilic
 - ~~Hands you can see, drawn in the same ink, with one scar that can turn to gold~~ Done
 - ~~A log with measurements that players can send~~ Done
 - Measured on real graphics cards, and made fast enough on the slowest one we support
-- The lamp casts shadows
-- First sound: breath, footsteps, the chord
-- Settings: exposure, field of view, mouse, resolution
+- ~~The lamp casts shadows~~ Done
+- ~~First sound: breath, footsteps, the chord~~ Done, and not yet judged by ear
+- Settings: exposure, field of view, mouse, volume, resolution
 
 **Done when** walking from the street down into the dark is frightening without any enemies.
 

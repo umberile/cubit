@@ -225,10 +225,7 @@ void main() {
     if (material == TIMBER) light = light * 1.5 + 0.13;
 
     // The lamp you carry wipes ink off the page.
-    if (F.lamp > 0.0) {
-        float cone = smoothstep(0.80, 0.97, dot(-V, F.forward));
-        light += 260.0 * cone * (0.25 + 0.75 * sat(dot(N, V))) / (dist * dist + 260.0) * smoothstep(420.0, 60.0, dist);
-    }
+    light += lampOn(inPos, N);
 
 #ifdef REFINED
     if (shade > 0.5) {
@@ -262,7 +259,8 @@ void main() {
     joints *= detail;
     // A path is open: one set of lines, and never so dark that its edge is lost against the wall. The
     // risers between treads stay dark, so that a stair reads as steps.
-    light = mix(light, 0.50 + 0.50 * light, path) * (1.0 - 0.18 * shade * mix(0.5, 1.0, powered));
+    // Where the power has gone it takes a lamp to see where you walk.
+    light = mix(light, 0.50 + 0.50 * light, path * mix(0.12, 1.0, powered)) * (1.0 - 0.18 * shade * mix(0.5, 1.0, powered));
     if (kind == SHADED) first = cut(falling.y, falling.x, fallStep, UNIT);
     if (shape == STAIR && path < 0.5) light *= 0.72;
     // Far walls lose their second set of lines, but not in shadow, and monuments keep theirs.

@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 cubit-world = { path = "../world" }
 cubit-render = { path = "../render" }
+cubit-sound = { path = "../sound" }
 glam.workspace = true
 winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11"] }
 png = "0.18"

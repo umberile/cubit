@@ -50,7 +50,7 @@ pub struct Body {
     pub stance: Stance,
     /// Direction out of the wall being climbed.
     pub wall: Vec3,
-    /// Metres walked and climbed, for the swing of the hands.
+    /// Metres walked and climbed.
     pub walked: f32,
     pub climbed: f32,
     /// Seconds left to get over the top of a wall or around an overhang, where there is no hold for a moment.

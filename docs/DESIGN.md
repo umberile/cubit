@@ -207,9 +207,21 @@ Six styles were built to choose from, and stay on keys 1 to 6 for comparison. Th
 
 The original Engraving tired the eye over hours and flickered in motion. A first answer moved the tones from lines to ink wash. It was calm, and no longer an engraving, so it was dropped.
 
-### Sound · Proposed
+### Sound · Proposed, first version built
 
 The upper city should be nearly silent, with one very low chord that gets purer as a district gets more perfect. Your own breathing is the loudest thing there. The underlayer drips, ticks and groans.
+
+There are no recordings. `crates/sound` calculates every sample while it plays, so a sound can follow the city's state as closely as the light does.
+
+| You hear | It follows |
+|---|---|
+| Breath | How hard you have been working. It shakes in the dark, and stops for a moment when you break |
+| Footsteps, hand holds | The same count of steps as your hands and lamp. Below, the floor rings back |
+| The chord | In tune near the centre, out of tune at the gate. Going down it loses its high notes, and two wrong ones join it |
+| Below | Drips, cooling metal, a slow hum, something heavy giving way. Three knocks, far off and seldom |
+| One more step | Sometimes, when you stop in the dark |
+| A break | You hear it through your own bones, then your heart, then a gasp |
+| Gold | Eight notes of the city's own chord, climbing. Being mended has to sound better than being whole |
 
 ---
 
@@ -258,14 +270,15 @@ A save is a list of differences from the generated city: piece *n* of cell *c* r
 
 The city has no sun. Its light falls from the centre, as one distant light with real shadows. Nothing that casts a shadow moves yet, so the shadow maps are kept between frames (`shadows.rs`). Angels will need their own, drawn on top. The renderer works out how light a surface is, and the last pass turns that into the width of its lines.
 
-- *Now*: the distant light and its shadows, ambient light, screen-space occlusion, haze, and the player's lamp.
-- *Later*: a volume of light probes driven by district power, so a failing district actually goes dark; shadows for the lamp; fog that responds to local lights; real refraction in gems. Ray tracing only as an option.
+- *Now*: the distant light and its shadows, ambient light, screen-space occlusion, haze, and the player's lamp, which casts shadows of its own. Its map is drawn anew in every frame, because the lamp is carried.
+- *Later*: a volume of light probes driven by district power, so a failing district actually goes dark; fog that responds to local lights; real refraction in gems. Ray tracing only as an option.
 
 ### Layout
 
 ```
 crates/world    the city: measurements, generation, streaming decisions. No graphics.
 crates/render   Vulkan. Knows about pieces and light, not about the game.
+crates/sound    everything you hear, calculated as it plays. Knows nothing about the city.
 crates/game     window, input, the player's body and hands, the log, and later angels and simulation.
 ```
 

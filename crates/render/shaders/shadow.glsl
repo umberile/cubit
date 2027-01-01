@@ -57,3 +57,27 @@ float solidTowardsSun(vec3 pos) {
     vec3 p = shadowCoord(pos, i);
     return max(p.z - texture(shadowDepthTex, vec3(p.xy, float(i))).r, 0.0) * SUN_RANGE;
 }
+
+// How much light of your lamp reaches a surface, 0 to about 1.
+float lampOn(vec3 pos, vec3 N) {
+    vec3 to = F.lampAt - pos;
+    float dist = length(to);
+    vec3 L = to / dist;
+    float facing = sat(dot(N, L));
+    float cone = smoothstep(0.80, 0.97, dot(-L, F.lampAim));
+    float much = F.lamp * cone * smoothstep(0.0, 0.15, facing) * (0.15 + 0.85 * facing)
+               * 3000.0 / (dist * dist + 3000.0) * smoothstep(250.0, 110.0, dist);
+    // Most of a picture is outside the cone, and need not ask what is in the way.
+    if (much > 0.002) {
+        // Step off the surface by about a texel, as above. Here a texel grows with the distance.
+        float t = 1.0 / float(textureSize(shadowTex, 0).x);
+        vec4 q = F.lampProj * vec4(pos + N * 1.6 * dist * t * (1.2 + 2.0 * (1.0 - facing)), 1.0);
+        vec3 p = vec3(q.xy / q.w * 0.5 + 0.5, q.z / q.w);
+        float sum = 0.0;
+        for (int y = -1; y <= 1; y++)
+            for (int x = -1; x <= 1; x++)
+                sum += texture(shadowTex, vec4(p.xy + vec2(x, y) * t, 4.0, p.z));
+        much *= sum / 9.0;
+    }
+    return much;
+}

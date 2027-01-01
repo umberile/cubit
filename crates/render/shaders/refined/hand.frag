@@ -55,8 +55,8 @@ void main() {
     float ambient = 0.06 + 0.40 * sat(0.5 - 0.5 * N.x) + 0.38 * sat(0.5 + 0.5 * N.y);
     ambient *= mix(0.55, 1.0, powered) * mix(0.7, 1.0, inside);
     float light = mix(ambient, 1.0, sun * 0.9);
-    // The lamp is at your shoulder.
-    light += F.lamp * 0.26 * sat(dot(N, normalize(V + 0.7 * F.up + 0.35 * F.right)));
+    // The lamp hangs below them.
+    light += F.lamp * 0.26 * sat(dot(N, normalize(V - 0.55 * F.up - 0.45 * F.right)));
     // A form darkens as it turns away, and in its folds.
     float turned = sat(dot(N, V));
     light *= mix(0.20, 1.0, smoothstep(0.0, 0.75, turned));

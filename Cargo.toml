@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/world", "crates/render", "crates/game"]
+members = ["crates/world", "crates/render", "crates/sound", "crates/game"]
 
 [workspace.package]
 version = "0.1.0"

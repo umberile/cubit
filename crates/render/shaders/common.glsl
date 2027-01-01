@@ -44,11 +44,14 @@ layout(buffer_reference, scalar, buffer_reference_align = 16) readonly buffer Fr
     float closed;                  // 1 when your eyes are shut
     vec2 seamState[SEAM_COUNT];    // how much of each seam is open, and how much of that is gold
     vec4 seams[SEAM_COUNT * SEAM_POINTS];   // places on the hand at rest, and how far along
+    vec3 lampAt;                   // where your lamp hangs, and which way it shines
+    vec3 lampAim;
+    mat4 lampProj;                 // from there to its layer of the shadow map
 };
 
 layout(push_constant, scalar) uniform Push {
     Frame frame;
-    vec4 params;   // scene passes: x = which camera (0 the player, 1-4 a shadow cascade), y = first draw
+    vec4 params;   // scene passes: x = which camera (0 the player, 1-4 a shadow cascade, 5 the lamp), y = first draw
 } push;
 
 #define F push.frame
