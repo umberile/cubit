@@ -35,6 +35,7 @@ use pool::RangePool;
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
+use std::sync::Arc;
 use styles::look;
 use shadows::Shadows;
 use targets::{Pipelines, Shadow, Targets, CASCADES, LAMP_LAYER, PUSH_STAGES};
@@ -207,8 +208,33 @@ struct Loaded {
     ranges: [Range<u32>; Shape::COUNT],
     min: Vec3,
     max: Vec3,
+    /// The same as on the GPU, for looking at pieces one by one.
+    pieces: Arc<[Instance]>,
     /// False until its instances have reached the GPU.
     ready: bool,
+}
+
+/// A chunk on its way to the GPU.
+type Waiting = ((Style, ChunkId), Arc<[Instance]>);
+
+/// The pieces of a range that are worth drawing, as runs of neighbours. `keep` gets the middle of a
+/// piece and a radius around all of it. Each run is a draw of its own, so small gaps are bridged:
+/// drawing a few pieces nobody sees costs less.
+fn runs(pieces: &[Instance], range: Range<u32>, mut keep: impl FnMut(Vec3, f32) -> bool) -> Vec<Range<u32>> {
+    const GAP: u32 = 4;
+    let mut out: Vec<Range<u32>> = Vec::new();
+    for i in range {
+        let p = &pieces[i as usize];
+        // Shapes may reach a little over the edge of their box.
+        if !keep(p.pos.into(), Vec3::from(p.half).length() * 1.002) {
+            continue;
+        }
+        match out.last_mut() {
+            Some(last) if i - last.end <= GAP => last.end = i + 1,
+            _ => out.push(i..i + 1),
+        }
+    }
+    out
 }
 
 pub struct Renderer {
@@ -234,7 +260,7 @@ pub struct Renderer {
     hand_indices: Range<u32>,
     pool: RangePool,
     chunks: HashMap<(Style, ChunkId), Loaded>,
-    uploads: VecDeque<((Style, ChunkId), Vec<Instance>)>,
+    uploads: VecDeque<Waiting>,
     /// Ranges the GPU may still be reading, with the frame they were given up in.
     retired: Vec<(u64, u32, u32)>,
     wanted: vk::Extent2D,
@@ -242,6 +268,7 @@ pub struct Renderer {
     share: f32,
     stale: bool,
     warned_full: bool,
+    warned_draws: bool,
     timing: Stats,
     /// How long it took to hand over the last frame, which some drivers use for waiting.
     showing: f32,
@@ -365,6 +392,7 @@ impl Renderer {
             share: 1.0,
             stale: true,
             warned_full: false,
+            warned_draws: false,
             timing: Stats::default(),
             showing: 0.0,
             stats: Stats::default(),
@@ -439,7 +467,7 @@ impl Renderer {
             }
             return false;
         };
-        let packed = geometry
+        let packed: Arc<[Instance]> = geometry
             .pieces
             .iter()
             .map(|p| Instance {
@@ -449,7 +477,7 @@ impl Renderer {
                 tag: p.shape.0 as u32 | (p.material as u32) << 8 | (p.seed as u32) << 16,
             })
             .collect();
-        self.uploads.push_back(((style, id), packed));
+        self.uploads.push_back(((style, id), packed.clone()));
         self.chunks.insert(
             (style, id),
             Loaded {
@@ -459,6 +487,7 @@ impl Renderer {
                 ranges: geometry.ranges.clone(),
                 min: geometry.min,
                 max: geometry.max,
+                pieces: packed,
                 ready: false,
             },
         );
@@ -707,27 +736,40 @@ impl Renderer {
         let mut draws: Vec<DrawData> = Vec::new();
         let mut indirect: Vec<Indirect> = Vec::new();
         let mut stats = self.timing;
-        let mut pass = |seen: &dyn Fn(&Near) -> bool, wanted: &dyn Fn(usize) -> bool, far: bool, slack: f32| -> DrawRange {
+        let mut full = false;
+        // With `each`, pieces are looked at one by one. That pays where a view is much smaller than a chunk.
+        type Each<'a> = Option<&'a dyn Fn(Vec3, f32) -> bool>;
+        let mut pass = |seen: &dyn Fn(&Near) -> bool, each: Each, wanted: &dyn Fn(usize) -> bool, far: bool, slack: f32| -> DrawRange {
             let start = draws.len() as u32;
             // Pieces begin to shrink at 0.8 of this. See scene.vert.
             let radius = |tier: usize| TIERS[tier].radius as f32 - slack / 0.8;
             for n in near.iter().filter(|n| seen(n)) {
                 let meshes = if far || n.distance > FAR_SHAPES[n.tier] { &shapes.far } else { &shapes.near };
                 for (shape, range) in n.chunk.ranges.iter().enumerate() {
-                    if range.is_empty() || !wanted(shape) || draws.len() == MAX_DRAWS {
+                    if range.is_empty() || !wanted(shape) {
                         continue;
                     }
                     let mesh = &meshes[shape];
-                    draws.push(DrawData { origin: n.origin.into(), radius: radius(n.tier) });
-                    indirect.push(Indirect {
-                        index_count: mesh.len() as u32,
-                        instance_count: range.len() as u32,
-                        first_index: mesh.start,
-                        vertex_offset: 0,
-                        first_instance: n.chunk.start + range.start,
-                    });
-                    stats.pieces += range.len();
-                    stats.triangles += range.len() * mesh.len() / 3;
+                    let parts = match each {
+                        Some(keep) => runs(&n.chunk.pieces, range.clone(), |mid, radius| keep(n.origin + mid, radius)),
+                        None => vec![range.clone()],
+                    };
+                    for range in parts {
+                        if draws.len() == MAX_DRAWS {
+                            full = true;
+                            break;
+                        }
+                        draws.push(DrawData { origin: n.origin.into(), radius: radius(n.tier) });
+                        indirect.push(Indirect {
+                            index_count: mesh.len() as u32,
+                            instance_count: range.len() as u32,
+                            first_index: mesh.start,
+                            vertex_offset: 0,
+                            first_instance: n.chunk.start + range.start,
+                        });
+                        stats.pieces += range.len();
+                        stats.triangles += range.len() * mesh.len() / 3;
+                    }
                 }
             }
             start..draws.len() as u32
@@ -738,8 +780,8 @@ impl Renderer {
         let in_view = |n: &Near| planes.iter().all(|p| n.mid.dot(*p) + n.half.dot(p.abs()) > 0.0);
         let is_glass = |shape: usize| glass.iter().any(|g| g.0 as usize == shape);
         let mut list = DrawList {
-            opaque: pass(&in_view, &|s| !is_glass(s), false, 0.0),
-            glass: pass(&in_view, &is_glass, false, 0.0),
+            opaque: pass(&in_view, None, &|s| !is_glass(s), false, 0.0),
+            glass: pass(&in_view, None, &is_glass, false, 0.0),
             shadows: Vec::new(),
         };
 
@@ -753,8 +795,11 @@ impl Renderer {
             }
             for i in self.shadows.choose(forward).into_iter().enumerate().filter_map(|(i, chosen)| chosen.then_some(i)) {
                 let in_light = |n: &Near| fits(n, i) && self.shadows.covers(i, n.mid, n.half);
+                let each = |mid: Vec3, radius: f32| self.shadows.covers(i, mid, Vec3::splat(radius));
+                // The wide maps cover nearly all of every chunk.
+                let each: Each = if i < 2 { Some(&each) } else { None };
                 // Glass casts no shadow.
-                let range = pass(&in_light, &|s| !is_glass(s), i > 0, shadows::slack(i));
+                let range = pass(&in_light, each, &|s| !is_glass(s), i > 0, shadows::slack(i));
                 list.shadows.push((i, range));
             }
         } else {
@@ -774,10 +819,20 @@ impl Renderer {
             let in_light = |n: &Near| {
                 n.distance < LAMP_REACH && planes.iter().all(|p| (n.mid - lamp.at).dot(*p) + n.half.dot(p.abs()) > 0.0)
             };
-            let range = pass(&in_light, &|s| !is_glass(s), false, 0.0);
+            // The planes are not of length 1, but all of the same length.
+            let long = planes[0].length();
+            let each = |mid: Vec3, radius: f32| {
+                let mid = mid - lamp.at;
+                mid.length() - radius < LAMP_REACH && planes.iter().all(|p| mid.dot(*p) + radius * long > 0.0)
+            };
+            let range = pass(&in_light, Some(&each), &|s| !is_glass(s), false, 0.0);
             list.shadows.push((LAMP_LAYER, range));
         }
         self.arrived.clear();
+        if full && !self.warned_draws {
+            eprintln!("More to draw than fits in one frame; some of it will be missing.");
+            self.warned_draws = true;
+        }
         stats.shadows = list.shadows.iter().filter(|s| s.0 != LAMP_LAYER).count();
         stats.draws = draws.len();
         self.stats = stats;
@@ -1177,4 +1232,30 @@ unsafe fn push(d: &ash::Device, cmd: vk::CommandBuffer, p: &Pipelines, frame: u6
     bytes[..8].copy_from_slice(&frame.to_ne_bytes());
     bytes[8..16].copy_from_slice(bytemuck::bytes_of(&params));
     d.cmd_push_constants(cmd, p.layout, PUSH_STAGES, 0, &bytes);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runs_keep_what_they_must_and_bridge_only_small_gaps() {
+        let piece = |x: f32| Instance { pos: [x, 0.0, 0.0], half: [0.5; 3], rot: [0; 4], tag: 0 };
+        // Scattered, but the same every time.
+        let pieces: Vec<_> = (0..3000u32).map(|i| piece((i.wrapping_mul(2_654_435_761) >> 20) as f32)).collect();
+        for limit in [0.0, 300.0, 1000.0, 2500.0, 5000.0] {
+            let keep = |mid: Vec3, radius: f32| mid.x - radius < limit;
+            let found = runs(&pieces, 100..2900, keep);
+            let wanted = |i: u32| keep(Vec3::from(pieces[i as usize].pos), 0.87);
+            for i in 0..3000 {
+                let drawn = found.iter().filter(|r| r.contains(&i)).count();
+                assert!(drawn <= 1);
+                assert!(drawn == 1 || !wanted(i) || !(100..2900).contains(&i), "piece {i} is missing");
+            }
+            assert!(found.iter().all(|r| r.start >= 100 && r.end <= 2900 && wanted(r.start) && wanted(r.end - 1)));
+            assert!(found.windows(2).all(|w| w[1].start > w[0].end + 4), "a gap this small should have been bridged");
+        }
+        assert!(runs(&pieces, 5..5, |_, _| true).is_empty());
+        assert_eq!(runs(&pieces, 5..700, |_, _| true), vec![5..700]);
+    }
 }
