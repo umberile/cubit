@@ -538,7 +538,8 @@ impl App {
                 self.streamer = self.next.take().unwrap();
                 let stays = self.player.restyle(self.streamer.style);
                 log::line(&format!("now in {}", self.streamer.style.name()));
-                if !stays && !self.flying {
+                // On a tour you only seem to fly.
+                if !stays && self.tour.as_ref().map_or(!self.flying, |t| !t.was_flying) {
                     log::line("there is no room here in this style, and you wake up elsewhere");
                     self.changes.say_gone(&self.player);
                 }

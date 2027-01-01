@@ -3,7 +3,7 @@
 use crate::body::{Body, Stance, Wish, BREAKS, EYE};
 use crate::camera::Camera;
 use crate::hands::{Doing, Motion, Wounds};
-use crate::solid::Solids;
+use crate::solid::{Capsule, Solids};
 use crate::travel::{Journey, Turn, MOST};
 use cubit_render::Hands;
 use cubit_world::stops::{ground, stop_near, Stop};
@@ -93,6 +93,7 @@ impl Player {
     /// Something can stand where you are that was not there before, or nothing at all. Then you get the
     /// nearest place beside it. False if there is none, and you wake up at the last cage.
     pub fn restyle(&mut self, style: Style) -> bool {
+        let had_ground = self.solids.room_near(self.body.feet, 3.0).is_some();
         let rise = ground(style, self.body.feet);
         self.body.feet.y += rise - ground(self.solids.style, self.body.feet);
         self.solids = Solids::new(style, self.solids.edits.clone());
@@ -104,9 +105,13 @@ impl Player {
         let free = self.solids.is_free(&self.body.capsule());
         let goes_on = match self.body.stance {
             Stance::Ground => false,
-            Stance::Climbing => free,
-            // In the middle of a jump, or of a fall that began long before.
-            Stance::Air => free && (self.body.velocity.y < -8.0 || here.is_some_and(|h| feet.y - h.y < 3.0)),
+            // There still has to be something to hold on to.
+            Stance::Climbing => {
+                let body = self.body.capsule();
+                free && !self.solids.is_free(&Capsule { radius: body.radius + 0.25, ..body })
+            }
+            // A jump ends where it would have, and a fall goes on.
+            Stance::Air => free && (!had_ground || here.is_some_and(|h| feet.y - h.y < 3.0)),
         };
         if goes_on {
             return true;

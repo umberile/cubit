@@ -771,4 +771,20 @@ mod tests {
             }
         });
     }
+
+    #[test]
+    fn whoever_falls_goes_on_falling_and_whoever_climbs_needs_a_wall() {
+        // High above the street, and nothing near.
+        let (mut p, _) = standing(0.0, 0.0, Arc::default());
+        p.body = Body::standing(at(20.0, 22.0, 0.0));
+        p.step(&Wish::default(), DT);
+        assert!(p.restyle(Style::Engraving) && p.body.stance == Stance::Air && p.body.feet.y > 21.0);
+        // Climbing on nothing at all, far from any ground.
+        p.body.stance = Stance::Climbing;
+        assert!(!p.restyle(Style::Refined), "woken up elsewhere");
+        for _ in 0..600 {
+            assert_eq!(p.step(&Wish::default(), DT), None);
+        }
+        assert_eq!(p.body.stance, Stance::Ground);
+    }
 }
