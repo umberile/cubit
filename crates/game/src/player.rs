@@ -87,6 +87,15 @@ impl Player {
         self.journey = None;
     }
 
+    /// Changes what everything is made of. At a cage the ground can be at another height then, and
+    /// whoever stands or sleeps there comes along.
+    pub fn restyle(&mut self, style: Style) {
+        if let Some(stop) = stop_near(self.body.feet) {
+            self.body.feet.y += stop.rise(style) - stop.rise(self.solids.style);
+        }
+        self.solids = Solids::new(style);
+    }
+
     /// Whether there is nothing that keeps you from using a cage.
     pub fn can_leave(&self) -> bool {
         self.down.is_none() && self.journey.is_none()
@@ -268,6 +277,26 @@ mod tests {
             assert_eq!((p.closed(), p.wounds.black(), p.solids.leaks), (0.0, 1, 0));
             assert!(p.body.feet.distance(to.landing(Style::Refined).unwrap()) < 0.3, "ended at {}", p.body.feet);
             assert!(j.loaded.is_some() == (loads < 30.0));
+        }
+    }
+
+    #[test]
+    fn another_style_buries_nobody_at_a_cage() {
+        let to = Stop { side: 1, level: -2, hall: 3, g: 128 };
+        for (old, new) in [(Style::Refined, Style::Lattice), (Style::Lattice, Style::Refined), (Style::Engraving, Style::Ossuary)] {
+            let mut p = Player::at(&Camera::at_view(0), old);
+            p.leave(Stop { side: 0, level: 0, hall: 0, g: 1 }, to);
+            // Once in the middle of the sleep, and once more after it.
+            let mut events = Vec::new();
+            while !p.journey.is_some_and(|j| j.is_asleep()) {
+                events.extend(p.step(&Wish::default(), DT));
+            }
+            for style in [new, old] {
+                p.restyle(style);
+                events.extend(live(&mut p, Wish::default(), 1.0));
+                assert!(p.body.feet.distance(to.landing(style).unwrap()) < 0.3, "{old:?} {new:?}: at {}", p.body.feet);
+            }
+            assert!(matches!(events[..], [Event::Carried, Event::Arrived(_)]), "{events:?}");
         }
     }
 

@@ -130,6 +130,8 @@ pub struct Sheet {
     line: usize,
     /// The slider being dragged.
     held: Option<usize>,
+    /// What the wheel has turned and was not yet a whole notch.
+    turned: f64,
     mouse: [f32; 2],
     luck: Rng,
 }
@@ -183,7 +185,7 @@ impl Sheet {
     /// `here` is the cage you stand at, `mouse` where the pointer is, and `luck` any number.
     pub fn new(here: Stop, mouse: [f32; 2], luck: u64) -> Sheet {
         let luck = Rng::at(glam::IVec3::new(here.g, luck as i32, (luck >> 32) as i32), luck);
-        Sheet { here, side: here.side, hall: here.hall, level: here.level, inward: here.g, line: 0, held: None, mouse, luck }
+        Sheet { here, side: here.side, hall: here.hall, level: here.level, inward: here.g, line: 0, held: None, turned: 0.0, mouse, luck }
     }
 
     fn row(&self) -> Row {
@@ -329,7 +331,11 @@ impl Sheet {
     /// The wheel is for the last few steps, which are finer than a hand on a slider.
     pub fn wheel(&mut self, notches: f64, fast: bool) {
         if self.held.is_none() {
-            self.nudge(notches.signum() as i32 * if fast { 10 } else { 1 });
+            // Some wheels turn in small parts of a notch, and sideways is none at all.
+            self.turned += notches;
+            let whole = self.turned.trunc();
+            self.turned -= whole;
+            self.nudge(whole as i32 * if fast { 10 } else { 1 });
         }
     }
 
@@ -661,6 +667,11 @@ mod tests {
         s.release();
         s.wheel(-1.0, false);
         assert_eq!(s.level, 154);
+        for _ in 0..8 {
+            s.wheel(-0.25, false);
+            s.wheel(0.0, true);
+        }
+        assert_eq!(s.level, 152, "eight quarters are two");
         s.point([l.page[0] + 100.0, y(Line::Go)], SIZE);
         assert_eq!(s.press(SIZE), Act::Go(s.chosen()));
         s.point([2.0, 2.0], SIZE);

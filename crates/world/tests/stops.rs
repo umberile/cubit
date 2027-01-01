@@ -48,7 +48,7 @@ fn there_are_cages_in_every_hall_on_every_level() {
         }
     }
     println!("{count} cages");
-    for (side, level, hall) in [(4, 0, 0), (-1, 0, 0), (0, 156, 0), (0, -13, 0), (0, 0, 47)] {
+    for (side, level, hall) in [(4, 0, 0), (-1, 0, 0), (0, 156, 0), (0, -13, 0), (0, 0, 47), (0, 0, i32::MIN)] {
         assert_eq!(Row::of(side, level, hall), None);
     }
 }

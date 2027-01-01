@@ -53,7 +53,7 @@ pub struct Row {
 impl Row {
     /// `None` where the city has no such hall.
     pub fn of(side: i32, level: i32, hall: i32) -> Option<Row> {
-        let exists = (0..4).contains(&side) && (DEEPEST..=HIGHEST).contains(&level) && hall.abs() <= LAST_HALL;
+        let exists = (0..4).contains(&side) && (DEEPEST..=HIGHEST).contains(&level) && (-LAST_HALL..=LAST_HALL).contains(&hall);
         if !exists {
             return None;
         }
@@ -109,9 +109,11 @@ impl Stop {
         Some(stop_foot(self)? + DVec3::new(0.0, self.rise(style) + 0.05, AWAY))
     }
 
-    /// How much higher everything is because the ground of the foundations is, in some styles.
+    /// How much higher everything is because the ground is, in some styles. Most of all in the foundations.
     pub fn rise(self, style: Style) -> f64 {
         match style {
+            // Its street is a back, and falls away to the sides.
+            Style::Ossuary if self.level >= 0 => -0.45,
             _ if self.level >= 0 => 0.0,
             Style::Monolith => 0.5,
             Style::Lattice => 17.5,

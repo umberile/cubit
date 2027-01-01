@@ -520,6 +520,28 @@ mod tests {
     }
 
     #[test]
+    fn cages_stand_on_the_ground_in_every_style() {
+        use cubit_world::stops::*;
+        let gate = Stop { side: 2, level: 0, hall: -33, g: 1 };
+        for style in Style::ALL {
+            let mut solids = Solids::new(style);
+            for stop in [gate, Stop { level: 7, hall: 4, g: 200, ..gate }, Stop { level: -3, hall: 46, g: 128, ..gate }] {
+                let mut b = Body::standing(stop.landing(style).unwrap());
+                for _ in 0..60 {
+                    b.step(&mut solids, &Wish::default(), DT);
+                }
+                let fell = stop.landing(style).unwrap().y - b.feet.y;
+                assert!(b.stance == Stance::Ground && (-0.2..0.25).contains(&fell), "{style:?} {stop:?}: fell {fell} m");
+                for _ in 0..180 {
+                    b.step(&mut solids, &walk(Vec3::NEG_Z), DT);
+                }
+                let inside = b.feet - stop_foot(stop).unwrap();
+                assert!(inside.with_y(0.0).length() < 1.4, "{style:?} {stop:?}: {inside} is not in the cage");
+            }
+        }
+    }
+
+    #[test]
     #[ignore = "a measurement, not a check"]
     fn cost() {
         let now = std::time::Instant::now();

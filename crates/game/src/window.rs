@@ -8,7 +8,6 @@ use crate::log::{self, Tally};
 use crate::menu::{self, Act, Menu};
 use crate::player::{Event, Player};
 use crate::settings::{Setting, Settings};
-use crate::solid::Solids;
 use crate::travel::{self, Sheet};
 use crate::{shot::summary, streamer::Streamer, tour::Tour};
 use cubit_render::{Page, Renderer, View};
@@ -426,14 +425,18 @@ impl App {
                 )),
                 // Inward, towards the light.
                 Some(Event::Carried) => (self.camera.yaw, self.camera.pitch) = (0.0, 0.0),
-                Some(Event::Arrived(j)) => log::line(&format!(
-                    "travelled {:.1} km, from {} to {}. Slept {:.1} s, and everything was there after {}",
-                    j.km,
-                    travel::brief(j.from),
-                    travel::brief(j.to),
-                    j.slept.unwrap_or(0.0),
-                    j.loaded.map_or("more than that".into(), |s| format!("{s:.1} s"))
-                )),
+                Some(Event::Arrived(j)) => {
+                    // Once more, because the mouse may have moved in the dark.
+                    (self.camera.yaw, self.camera.pitch) = (0.0, 0.0);
+                    log::line(&format!(
+                        "travelled {:.1} km, from {} to {}. Slept {:.1} s, and everything was there after {}",
+                        j.km,
+                        travel::brief(j.from),
+                        travel::brief(j.to),
+                        j.slept.unwrap_or(0.0),
+                        j.loaded.map_or("more than that".into(), |s| format!("{s:.1} s"))
+                    ));
+                }
                 None => {}
             }
             self.camera.position = self.player.eye();
@@ -455,7 +458,7 @@ impl App {
             if next.is_settled() && renderer.is_settled() {
                 renderer.clear_style(self.streamer.style);
                 self.streamer = self.next.take().unwrap();
-                self.player.solids = Solids::new(self.streamer.style);
+                self.player.restyle(self.streamer.style);
                 log::line(&format!("now in {}", self.streamer.style.name()));
             }
         }

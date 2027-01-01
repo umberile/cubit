@@ -50,7 +50,7 @@ pub fn build(spot: &Spot, tier: u8, base: Vec3, out: &mut Vec<Piece>, kit: &Kit,
     }
     let Some(stop) = stop_in(spot) else { return };
     let rise = stop.rise(kit.style) as f32;
-    let up = if stop.level < 0 { DAIS as f32 + rise } else { 0.0 };
+    let up = if stop.level < 0 { DAIS as f32 + rise } else { rise };
     let mut f = Frame {
         origin: base + Vec3::new(H + PLACE[0], up, H + PLACE[1]),
         rot: Quat::IDENTITY,

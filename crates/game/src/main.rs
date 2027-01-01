@@ -128,6 +128,7 @@ fn run() -> Result<(), String> {
                     return Err(format!("There is no cage {g} stadia inward in that hall. The nearest is at {}", near.g));
                 }
                 hall = near.address();
+                flying = false;
                 to = Some(near);
             }
             "--hall" => {
@@ -170,7 +171,6 @@ fn run() -> Result<(), String> {
     // Once the style is known, because their grounds are not all alike.
     if let Some(at) = to.and_then(|t: Stop| t.landing(style)) {
         camera = camera::Camera { position: at + glam::DVec3::Y * body::EYE, yaw: 0.0, pitch: 0.0, ..camera };
-        flying = false;
     }
     match shot {
         Some(path) => {
