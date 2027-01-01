@@ -32,7 +32,7 @@ You need a graphics card from about 2019 or later (GTX 1660, RX 5600 or better) 
 cargo run --release
 ```
 
-The first build takes a few minutes.
+The first build takes a few minutes. Part of that is carving the statues.
 
 ## Controls
 

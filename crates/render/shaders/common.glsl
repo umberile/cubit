@@ -3,7 +3,7 @@
 
 // All positions are relative to the camera, in metres. See docs/DESIGN.md, "Scale".
 
-struct Vertex { vec3 pos; vec3 inset; vec3 normal; };
+struct Vertex { vec3 pos; vec3 inset; vec3 normal; vec2 worn; };
 struct Instance { vec3 pos; vec3 halfSize; uint rot0; uint rot1; uint tag; };
 struct Draw { vec3 origin; float radius; };
 // Up to 64 pieces of one shape and one chunk, when what is hidden is left out. See crates/render/src/cull.rs.

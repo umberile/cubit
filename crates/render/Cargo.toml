@@ -19,4 +19,5 @@ fontdue = "0.9.3"
 gpu-allocator = { version = "0.28", default-features = false, features = ["std", "vulkan"] }
 
 [build-dependencies]
+glam.workspace = true
 glslang = "0.9.1"

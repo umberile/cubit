@@ -15,6 +15,26 @@ const SPAN: f32 = 1.5 * CELL;
 /// `crates/render/src/styles/engraving.rs`.
 const JAMB: f32 = SPAN * 0.13;
 
+// Shapes that only this city has. Must match `crates/render/src/styles/tenebrae.rs`.
+/// Like `ANGEL`, in two other poses.
+pub(super) const VEILED: Shape = Shape(16);
+pub(super) const WEEPING: Shape = Shape(17);
+/// A block with a foot and a cap.
+const PLINTH: Shape = Shape(18);
+/// A band along X. Its back is at -Z, and it reaches out furthest at the top.
+const CORNICE: Shape = Shape(19);
+/// Turned, along Y.
+const BALUSTER: Shape = Shape(20);
+/// `Shape::COLUMN` with hollows.
+const FLUTED: Shape = Shape(21);
+/// What stands under one side of a round arch, with the same edges. The opening is at -X.
+const POST: Shape = Shape(22);
+/// A handrail along X.
+const RAIL: Shape = Shape(23);
+
+/// Turns a shape over, and keeps its front in front.
+const OVER: Quat = Quat::from_xyzw(0.0, 0.0, 1.0, 0.0);
+
 const SOUTH: u64 = 0;
 /// The mark of an arch with a line of gold along its inner edge. Also in `tenebrae/surface.frag`.
 const GILDED: u8 = 6;
@@ -77,7 +97,8 @@ fn arch(f: &mut Frame, at: i32, way: f32, up: i32, face: f32, deep: f32) {
         f.put(ROUND, Ashlar, middle, [SPAN + 0.2, SPAN + 0.2, deep / 2.0]);
     } else if at != 1 && up > 2 {
         let side = way * (at - 1) as f32;
-        f.block(Ashlar, [side * (H - JAMB), 0.0, face - deep / 2.0], [JAMB + 0.1, LAP, deep / 2.0]);
+        let rot = if side > 0.0 { Quat::IDENTITY } else { OVER };
+        f.put_rot(POST, Ashlar, [side * (H - JAMB), 0.0, face - deep / 2.0], [JAMB + 0.1, LAP, deep / 2.0], rot);
     }
 }
 
@@ -113,6 +134,12 @@ fn high(f: &mut Frame, w: &Wall, tier: u8) {
         if tier == 0 {
             f.block(Ashlar, [0.0, 0.0, (n - RECESS) / 2.0], [H - 4.0, LAP, (n + RECESS) / 2.0]);
             back(f);
+            if y == top - 1 {
+                f.put(CORNICE, Ashlar, [0.0, H - 9.0, n + 8.0], [H - 4.0, 9.0, 12.0]);
+            }
+            if y == low {
+                f.put_rot(CORNICE, Ashlar, [0.0, -H + 11.0, n + 1.0], [H - 4.0, 5.0, 6.0], OVER);
+            }
         } else if tier == 1 && theme == 0 && y > low {
             slit(f, n);
         }
@@ -130,6 +157,9 @@ fn high(f: &mut Frame, w: &Wall, tier: u8) {
         return;
     }
     arch(f, at, way, up, 0.0, 26.0);
+    if up == 0 {
+        f.put(CORNICE, Ashlar, [0.0, H - 9.0, 8.0], [LAP, 9.0, 12.0]);
+    }
     // A second one inside it. Two edges, and the depth can be read from any distance.
     if at == 0 && up == 2 {
         f.put(ROUND, Ashlar, [way * CELL, CELL - 14.0, -52.0], [SPAN, SPAN - 14.0, 9.0]);
@@ -140,8 +170,8 @@ fn high(f: &mut Frame, w: &Wall, tier: u8) {
         if at == 0 && theme == 2 && low == 1 {
             // One giant alone in the dark.
             let x = way * CELL;
-            f.block(Ashlar, [x, -H + 18.0, -40.0], [64.0, 18.0, 30.0]);
-            f.put(COLOSSUS, Figure, [x, -H + 236.0, -42.0], [74.0, 200.0, 32.0]);
+            f.put(PLINTH, Ashlar, [x, -H + 18.0, -40.0], [72.0, 18.0, 36.0]);
+            f.put(COLOSSUS, Figure, [x, -H + 236.0, -38.0], [63.5, 200.0, 38.0]);
         }
     }
 }
@@ -165,6 +195,9 @@ fn sheer(f: &mut Frame, w: &Wall, tier: u8) {
     let n = if plan.chance(0.4) { plan.range(3.0, 15.0) } else { 0.0 };
     f.block(Ashlar, [0.0, 0.0, (n - RECESS) / 2.0], [if n > 0.0 { H - 3.0 } else { LAP }, LAP, (n + RECESS) / 2.0]);
     back(f);
+    if w.spot.storey.rem_euclid(BAY) == 3 {
+        f.put(CORNICE, Ashlar, [0.0, H - 6.0, n + 5.0], [if n > 0.0 { H - 3.0 } else { LAP }, 6.0, 8.0]);
+    }
 }
 
 /// Street level: one plain round arch to a cell, dark inside.
@@ -176,7 +209,7 @@ fn podium(f: &mut Frame, tier: u8) {
             for s in [-1.0, 1.0] {
                 f.block(Ashlar, [s * (H - 10.0), 0.0, -52.0], [10.4, LAP, 26.0]);
             }
-            f.block(Ashlar, [0.0, H - 3.0, 2.0], [LAP, 3.0, 4.0]);
+            f.put(CORNICE, Ashlar, [0.0, H - 5.0, 3.0], [LAP, 5.0, 6.0]);
             sill(f);
         }
         1 => {
@@ -265,7 +298,7 @@ fn nave(f: &mut Frame, spot: &Spot, tier: u8) {
     }
     if cell.y == -1 {
         if cell.z == 0 {
-            street(f, city::is_crossing(cell), tier);
+            avenue(f, city::is_crossing(cell), tier);
         } else if cell.z.abs() == 1 && !chasm && tier == 0 {
             walkway(f, cell.z as f32, city::is_crossing(cell), works::has_drawbridge(spot), tier);
         } else if cell.z.abs() > 1 && spot.part == Part::Street && tier == 0 {
@@ -277,7 +310,7 @@ fn nave(f: &mut Frame, spot: &Spot, tier: u8) {
         return;
     }
     if spot.part == Part::Court && cell.y == 0 {
-        sentinel(f, spot);
+        guard(f, spot);
     }
     if (UPPER_VAULT..UPPER_VAULT + 2).contains(&cell.y) {
         lid(f, g);
@@ -299,7 +332,7 @@ fn nave(f: &mut Frame, spot: &Spot, tier: u8) {
     }
     if has_pair(g) {
         if cell.y == 0 && peopled(spot, 9) {
-            giants(f, 0, g > BAY, Pair::Whole);
+            pair(f, g > BAY);
         }
         if cell.y < 0 {
             pier(f, cell, 0);
@@ -309,6 +342,19 @@ fn nave(f: &mut Frame, spot: &Spot, tier: u8) {
         if plan.chance(0.3) {
             crossing(f, plan.range(-50.0, 50.0));
         }
+    }
+}
+
+/// Like `sentinel`, on a better stone.
+fn guard(f: &mut Frame, spot: &Spot) {
+    let along = city::inward(spot.cell).rem_euclid(city::REACH);
+    if spot.local.z.abs() != city::COURT - 1 || ![22, 30].contains(&along) {
+        return;
+    }
+    let (rot, foot) = (if spot.local.z > 0 { ABOUT } else { Quat::IDENTITY }, -H + 40.0);
+    f.put(PLINTH, Rock, [0.0, foot - 20.0, 0.0], [88.0, 20.0, 64.0]);
+    if peopled(spot, 11) {
+        f.put_rot(COLOSSUS, Figure, [0.0, foot + 259.5, 0.0], [82.5, 260.0, 49.4], rot);
     }
 }
 
@@ -335,9 +381,94 @@ fn lid(f: &mut Frame, g: i32) {
 
 fn column(f: &mut Frame, cell: IVec3) {
     let z = cell.z as f32 * (COLUMN_Z - CELL);
-    f.put(Shape::COLUMN, Ashlar, [0.0, 0.0, z], [15.0, LAP, 15.0]);
-    if cell.y == LOWER_VAULT || cell.y == -1 {
-        f.block(Ashlar, [0.0, H - 4.0, z], [19.0, 4.0, 19.0]);
+    f.put(FLUTED, Ashlar, [0.0, 0.0, z], [15.0, LAP, 15.0]);
+    if cell.y == LOWER_VAULT {
+        f.put_rot(PLINTH, Ashlar, [0.0, H - 8.0, z], [21.0, 8.0, 21.0], OVER);
+    } else if cell.y == -1 {
+        f.put(PLINTH, Ashlar, [0.0, H - 2.0, z], [21.0, 9.0, 21.0]);
+    }
+}
+
+/// Two giants on both sides of the street, who face the gate. Their upper wings meet over it, except at the
+/// gate itself, where nothing may hide the arch.
+fn pair(f: &mut Frame, raised: bool) {
+    let foot = -H + 24.0;
+    for s in [-1.0, 1.0] {
+        let z = s * COLUMN_Z;
+        f.put(PLINTH, Rock, [0.0, foot - 12.0, z], [68.0, 12.0, 60.0]);
+        f.put_rot(COLOSSUS, Figure, [4.0, foot + 283.5, z], [90.2, 284.0, 54.0], ALONG_NAVE);
+        f.put_rot(Shape::COLUMN, Light, [-16.0, foot + 512.0, z], [56.0, 2.0, 56.0], LYING);
+        if !raised {
+            continue;
+        }
+        for (side, rot) in [(-1.0, ALONG_NAVE), (1.0, ALONG_NAVE * ABOUT)] {
+            // Where two wings meet, one passes just behind the other.
+            let x = -34.0 - 7.0 * s;
+            f.put_rot(WING, Feather, [x, foot + 560.0, z + side * 75.5], [76.0, 240.0, 10.0], rot);
+        }
+    }
+}
+
+/// The same pavement as in every other city, between statues of three kinds and a balustrade.
+fn avenue(f: &mut Frame, crossing: bool, tier: u8) {
+    const EVERY: f32 = CELL / 4.0;
+    let (top, line) = (H, STREET_HALF + 2.0);
+    let stand = |i: i32| -H + (i as f32 + 0.5) * EVERY;
+    match tier {
+        0 => street(f, crossing, 0),
+        1 => {
+            for s in [-1.0, 1.0] {
+                for i in 0..4 {
+                    let (x, z) = (stand(i), s * (STREET_HALF + 4.0));
+                    let rot = if s > 0.0 { ABOUT } else { Quat::IDENTITY };
+                    // Hardly anyone here shows their face.
+                    let who = match f.rng.below(8) {
+                        0..=2 => ANGEL,
+                        3..=5 => VEILED,
+                        _ => WEEPING,
+                    };
+                    // Anyone can break these. See `works.rs`.
+                    f.part = works::statue(s, i);
+                    f.put(PLINTH, Ashlar, [x, top + 3.0, z], [3.9, 3.0, 3.9]);
+                    f.put_rot(who, Figure, [x, top + 17.45, z], [5.5, 11.5, 4.5], rot);
+                    f.part = 0;
+                }
+                // A moulding where the street ends over the drop. It is too narrow to catch whoever falls.
+                f.put_rot(CORNICE, Ashlar, [0.0, top - 3.0, s * (STREET_HALF + 7.9)], [H, 2.6, 1.4], if s > 0.0 { Quat::IDENTITY } else { ABOUT });
+            }
+            for i in 0..8 {
+                let x = -H + (i as f32 + 0.5) * CELL / 8.0;
+                f.block(Timber, [x, top - 8.0, 0.0], [1.5, 4.0, STREET_HALF]);
+            }
+        }
+        _ => {
+            // With a way through where another street crosses.
+            let gap = if crossing { 20.0 } else { 0.0 };
+            let long = (H - gap) / 2.0;
+            for (s, e) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
+                let (middle, z) = (e * (H + gap) / 2.0, s * line);
+                let count = (long / 0.76) as i32;
+                for i in 0..count {
+                    let x = middle - long + (i as f32 + 0.5) * long * 2.0 / count as f32;
+                    // None inside a plinth or a post.
+                    if (0..4).any(|i| (x - stand(i)).abs() < 4.1) || (x.abs() - gap).abs() < 0.8 || H - x.abs() < 0.8 {
+                        continue;
+                    }
+                    f.put(BALUSTER, Ashlar, [x, top + 1.15, z], [0.26, 0.82, 0.26]);
+                }
+                f.block(Ashlar, [middle, top + 0.17, z], [long, 0.17, 0.40]);
+                for rot in [Quat::IDENTITY, ABOUT] {
+                    let out = if rot == ABOUT { -0.2 } else { 0.2 };
+                    f.put_rot(RAIL, Ashlar, [middle, top + 2.12, z + out], [long, 0.18, 0.24], rot);
+                }
+                if gap > 0.0 || e > 0.0 {
+                    f.put(PLINTH, Ashlar, [e * gap, top + 1.3, z], [0.62, 1.3, 0.62]);
+                }
+                if e > 0.0 {
+                    f.put(PLINTH, Ashlar, [H, top + 1.3, z], [0.62, 1.3, 0.62]);
+                }
+            }
+        }
     }
 }
 

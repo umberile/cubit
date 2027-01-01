@@ -7,6 +7,7 @@
 mod cull;
 mod gpu;
 mod hands;
+mod masonry;
 mod meshes;
 mod output;
 mod page;
@@ -63,6 +64,8 @@ const HAND_SCALE: f32 = 0.3;
 const HAND_FOV: f32 = 0.96;
 /// Beyond this distance a tier uses the far version of its shapes.
 const FAR_SHAPES: [f32; TIERS.len()] = [1500.0, 700.0, 200.0];
+/// Carved shapes choose piece by piece instead: how many times its own radius away each finer version ends.
+const CARVED: [f32; 2] = [6.0, 30.0];
 
 /// A light that shines one way, like a torch. Both are relative to the camera.
 #[derive(Clone, Copy, Debug)]
@@ -239,8 +242,16 @@ type Waiting = ((Style, ChunkId), Arc<[Instance]>);
 /// The pieces of a range that are worth drawing, as runs of neighbours. `keep` gets the middle of a
 /// piece and a radius around all of it. Each run is a draw of its own, so small gaps are bridged:
 /// drawing a few pieces nobody sees costs less.
-fn runs(pieces: &[Instance], range: Range<u32>, mut keep: impl FnMut(Vec3, f32) -> bool) -> Vec<Range<u32>> {
-    const GAP: u32 = 4;
+fn runs(pieces: &[Instance], range: Range<u32>, keep: impl FnMut(Vec3, f32) -> bool) -> Vec<Range<u32>> {
+    runs_over(4, pieces, range, keep)
+}
+
+/// The same without the others in between, for what would otherwise be drawn twice.
+fn exact_runs(pieces: &[Instance], range: Range<u32>, keep: impl FnMut(Vec3, f32) -> bool) -> Vec<Range<u32>> {
+    runs_over(0, pieces, range, keep)
+}
+
+fn runs_over(gap: u32, pieces: &[Instance], range: Range<u32>, mut keep: impl FnMut(Vec3, f32) -> bool) -> Vec<Range<u32>> {
     let mut out: Vec<Range<u32>> = Vec::new();
     for i in range {
         let p = &pieces[i as usize];
@@ -249,7 +260,7 @@ fn runs(pieces: &[Instance], range: Range<u32>, mut keep: impl FnMut(Vec3, f32) 
             continue;
         }
         match out.last_mut() {
-            Some(last) if i - last.end <= GAP => last.end = i + 1,
+            Some(last) if i - last.end <= gap => last.end = i + 1,
             _ => out.push(i..i + 1),
         }
     }
@@ -832,16 +843,28 @@ impl Renderer {
             let radius = |tier: usize| TIERS[tier].radius as f32 - slack / 0.8;
             for n in near.iter().filter(|n| seen(n)) {
                 let meshes = if far || n.distance > FAR_SHAPES[n.tier] { &shapes.far } else { &shapes.near };
+                // What is carved has one more version, and looks for itself how far away it is.
+                let level = |mid: Vec3, radius: f32| CARVED.iter().filter(|c| mid.length() > radius * **c).count();
                 for (shape, range) in n.chunk.ranges.iter().enumerate() {
                     if range.is_empty() || !wanted(shape) {
                         continue;
                     }
-                    let mesh = &meshes[shape];
-                    let parts = match each {
-                        Some(keep) => runs(&n.chunk.pieces, range.clone(), |mid, radius| keep(n.origin + mid, radius)),
-                        None => vec![range.clone()],
+                    let pieces = &n.chunk.pieces;
+                    let shown = |mid: Vec3, radius: f32| each.is_none_or(|keep| keep(mid, radius));
+                    let parts: Vec<(&Range<u32>, Range<u32>)> = if !far && shapes.is_carved(shape) {
+                        let levels = [&shapes.close[shape], &shapes.near[shape], &shapes.far[shape]].into_iter().enumerate();
+                        let own = |(i, mesh)| {
+                            let here = |mid: Vec3, radius: f32| level(n.origin + mid, radius) == i && shown(n.origin + mid, radius);
+                            exact_runs(pieces, range.clone(), here).into_iter().map(move |r| (mesh, r))
+                        };
+                        levels.flat_map(own).collect()
+                    } else if each.is_some() {
+                        let here = |mid: Vec3, radius: f32| shown(n.origin + mid, radius);
+                        runs(pieces, range.clone(), here).into_iter().map(|r| (&meshes[shape], r)).collect()
+                    } else {
+                        vec![(&meshes[shape], range.clone())]
                     };
-                    for range in parts {
+                    for (mesh, range) in parts {
                         if draws.len() == MAX_DRAWS {
                             full = true;
                             break;

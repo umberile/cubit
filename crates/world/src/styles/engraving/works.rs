@@ -57,7 +57,7 @@ pub fn build(spot: &Spot, tier: u8, base: Vec3, edits: &Edits, out: &mut Vec<Pie
             let part = statue(side, i);
             if tier == 1 && now(part) == Some(Change::Broken) {
                 let mut f = frame(spot, part, tier, base, out);
-                let angel = (start..f.out.len()).find(|n| f.out[*n].part == part && f.out[*n].shape == ANGEL);
+                let angel = (start..f.out.len()).find(|n| f.out[*n].part == part && [ANGEL, tenebrae::VEILED, tenebrae::WEEPING].contains(&f.out[*n].shape));
                 if let Some(n) = angel {
                     f.out.remove(n);
                 }

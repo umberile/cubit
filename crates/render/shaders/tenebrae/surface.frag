@@ -5,8 +5,8 @@
 #include "monolith/sun.glsl"
 #include "district.glsl"
 
-// Bare stone in one light. Close by it has a grain, and from afar only its edges: nothing here is a
-// pattern, because patterns are what tires the eye.
+// Cut stone in one light. Close by it has joints, a grain and worn edges, and from afar only its shape:
+// all that is small fades before it could turn into a pattern, because patterns are what tires the eye.
 
 layout(location = 0) centroid in vec3 inPos;
 layout(location = 1) centroid in vec3 inNormal;
@@ -14,6 +14,7 @@ layout(location = 2) centroid in vec3 inLocal;
 layout(location = 3) centroid in vec3 inLocalNormal;
 layout(location = 4) flat in vec3 inHalf;
 layout(location = 5) flat in uint inTag;
+layout(location = 6) centroid in vec2 inWorn;
 
 // a: light bounced from nearby lit places. Noisy; the air pass smooths it.
 layout(location = 0) out vec4 outColor;
@@ -21,7 +22,8 @@ layout(location = 1) out vec4 outNormal;
 
 // Must match `Material` in crates/world/src/styles/engraving.rs, and the shapes there.
 const uint FIGURE = 2, FEATHER = 3, STREET = 4, JASPER = 5, IRON = 6, TIMBER = 7, LIGHT = 8, EMBER = 9, VESSEL = 10;
-const uint ARCH = 2, COLOSSUS = 4, WING = 5, ANGEL = 6, STAIR = 11;
+const uint BLOCK = 0, ARCH = 2, COLOSSUS = 4, WING = 5, ANGEL = 6, ROUND = 10, STAIR = 11, VEILED = 16, PLINTH = 18, CORNICE = 19,
+           BALUSTER = 20, FLUTED = 21, JAMB = 22, RAIL = 23;
 // The mark of an arch with a line of gold along its inner edge.
 const uint GILDED = 6;
 
@@ -42,6 +44,32 @@ float broken(vec2 p) {
         if (dot(apart, apart) > 1e-5) border = min(border, dot(0.5 * (to + nearest), normalize(apart)));
     }
     return border;
+}
+
+// How a joint between two stones is hollowed out: how deep it is at `x` from 0 to 1, and in `slope` how
+// its sides lean. `wide` is half of it, in metres.
+float groove(float x, float period, float wide, float pixel, out float slope) {
+    float d = (fract(x / period + 0.5) - 0.5) * period, w = wide + pixel;
+    float in_ = 1.0 - smoothstep(0.0, w, abs(d));
+    float keep = min(1.0, wide / w) * (1.0 - smoothstep(0.06, 0.22, pixel / period));
+    slope = sign(d) * in_ * keep;
+    return in_ * keep;
+}
+
+// Courses of stones, each one shifted against those below. Gives the depth of the joints, how their sides
+// lean along both axes, and a number for every stone.
+float courses(vec2 at, vec2 size, float wide, vec2 px, out vec2 lean, out float stone) {
+    float row = floor(at.y / size.y);
+    float shifted = at.x + size.x * (0.5 * mod(row, 2.0) + 0.23 * (hash21(vec2(row, 3.7)) - 0.5));
+    float across = groove(shifted, size.x, wide, px.x, lean.x), up = groove(at.y, size.y, wide, px.y, lean.y);
+    stone = hash21(vec2(row, floor(shifted / size.x)));
+    return max(across, up);
+}
+
+// Thin lines where a noise changes sign, like the veins in marble.
+float veins(vec3 p, float footprint) {
+    float n = noise3(p) - 0.5 + 0.5 * (noise3(p * 2.3 + 5.0) - 0.5) + 0.25 * (noise3(p * 5.1 + 9.0) - 0.5);
+    return (1.0 - smoothstep(0.0, 0.055 + footprint, abs(n))) * 0.055 / (0.055 + footprint);
 }
 
 void main() {
@@ -71,26 +99,91 @@ void main() {
     vec3 albedo = vec3(0.56, 0.55, 0.53);
     float wet = 0.0, gold = 0.0;
     vec3 glow = vec3(0.0);
+    // What light does is decided by how the surface really lies, and what it looks like by how it is worn.
+    vec3 lean = vec3(0.0);
+    float open = 1.0, polish = 0.0;
+    vec3 T = flatways ? vec3(-1, 0, 0) : (a.x > a.z ? vec3(0, 0, 1) : vec3(-1, 0, 0)), B = flatways ? vec3(0, 0, 1) : vec3(0, 1, 0);
+    bool dressed = shape == PLINTH || shape == CORNICE || shape == BALUSTER || shape == RAIL;
     if (stone) {
-        // Poured in lifts, 80 cubits by 40. They are faint, and they fade before they turn to noise.
         float tone = hash21(floor(uv / vec2(37.0, 18.5)) + a.zx * 31.0);
-        float lines = even ? max(joint(uv.x, 37.0, 0.10, px.x), joint(uv.y, 18.5, 0.10, px.y)) : 0.0;
         albedo *= 1.0 + (tone - 0.5) * 0.05 * (1.0 - smoothstep(1.0, 4.0, pixel));
         albedo *= 0.92 + 0.16 * fbm(vec3(uv * vec2(0.021, 0.009), 1.0), pixel * 0.021);
+        // Rain that never fell here: water has run down from every ledge.
         if (!flatways) albedo *= 0.90 + 0.20 * fbm(vec3(uv.x * 0.35, uv.y * 0.006, 2.0), px.x * 0.35);
-        if (flatways && even) {
-            // Slabs of 8 cubits: the smallest thing you can count from afar.
-            lines = max(lines, 0.45 * max(joint(uv.x, 3.7, 0.018, px.x), joint(uv.y, 3.7, 0.018, px.y)));
-            albedo *= 1.0 + 0.07 * (hash21(floor(uv / 3.7)) - 0.5) * (1.0 - smoothstep(0.3, 1.5, pixel));
+        vec2 side = vec2(0.0);
+        float joints = 0.0, own = 0.5;
+        if (material == STREET && flatways) {
+            // Polished slabs of 8 cubits, and a dark band after every fourth.
+            joints = courses(uv, vec2(3.7), 0.030, px, side, own);
+            vec2 band = abs(fract(uv / 14.8 + 0.5) - 0.5) * 14.8;
+            vec2 in_ = 1.0 - smoothstep(vec2(0.42) - px, vec2(0.42) + px, band);
+            float line = max(in_.x, in_.y) * (1.0 - smoothstep(0.5, 3.0, pixel));
+            albedo *= 1.0 - 0.34 * line;
+            albedo *= 1.0 + 0.16 * (own - 0.5) * (1.0 - smoothstep(0.3, 1.5, pixel));
+            float vein = near < 0.12 ? veins(vec3(uv * 0.42, own * 40.0), near * 0.42) * (1.0 - smoothstep(0.05, 0.12, near)) : 0.0;
+            albedo *= 1.0 - 0.11 * vein;
+            polish = 0.55 + 0.35 * own;
+        } else if (shape == ARCH || shape == ROUND) {
+            // The stones of an arch all point to its middle.
+            float rise = shape == ARCH ? -inHalf.y : 0.10 * inHalf.y, size = inHalf.x;
+            vec2 from = vec2(inLocal.x, inLocal.y - rise);
+            float r = length(from), inner = (shape == ARCH ? 0.86 : 0.74) * size, ring = shape == ARCH ? size : inner * 1.22;
+            if (from.y > 0.0 && r < ring) {
+                float along = atan(from.x, from.y) * inner, step_ = inner * 3.14159 / (size > 60.0 ? 29.0 : 17.0);
+                float w = max(length(dFdx(from)), length(dFdy(from))), s1, s2;
+                joints = 0.7 * groove(along, step_, 0.003 * inner + 0.02, w, s1);
+                own = hash21(vec2(floor(along / step_), seed * 91.0));
+                // Where the ring ends and the wall begins.
+                if (shape == ROUND) joints = max(joints, groove(r - ring + 0.01 * size, 4.0 * size, 0.003 * inner + 0.02, w, s2));
+                side.x = 0.0;
+                lean = vec3(0.0);
+            } else {
+                joints = courses(uv, vec2(9.25, 4.625), 0.06, px, side, own);
+            }
+            albedo *= 1.0 + 0.10 * (own - 0.5) * (1.0 - smoothstep(0.6, 3.0, near));
+        } else if (even && !dressed) {
+            // Courses of 10 cubits. From afar only every fourth can be told.
+            joints = courses(uv, vec2(9.25, 4.625), 0.06, px, side, own);
+            float s1, s2, wide = max(groove(uv.x, 37.0, 0.11, px.x, s1), groove(uv.y, 18.5, 0.11, px.y, s2));
+            joints = max(joints, wide * 0.9);
+            albedo *= 1.0 + 0.10 * (own - 0.5) * (1.0 - smoothstep(0.6, 3.0, pixel));
+            // No two lie in quite the same plane.
+            float tilt = 1.0 - smoothstep(0.2, 1.5, pixel);
+            side += 0.045 * tilt * (vec2(fract(own * 17.3), fract(own * 41.7)) - 0.5);
+        } else if (shape == FLUTED) {
+            float s1;
+            joints = groove(W.y, 18.5, 0.10, max(px.y, near), s1);
+        }
+        lean += (T * side.x + B * side.y) * (even ? 1.0 : 0.0) * 0.75;
+        albedo *= 1.0 - 0.55 * joints;
+        open = 1.0 - 0.6 * joints;
+        if (dressed) {
+            // Finer stone, rubbed smooth.
+            albedo *= 1.04;
+            polish = 0.25;
         }
         if (near < 0.25) {
-            // Trowelled smooth, with the sand showing where it has worn.
+            // Dressed with a point, and the sand shows where that has worn.
             vec3 at = inLocal + seed * 97.0;
             float close = 1.0 - smoothstep(0.05, 0.25, near);
             float wear = fbm(at * 1.1, near * 1.1), sand = fbm(at * 30.0, near * 30.0) - 0.5;
             albedo *= 1.0 + close * ((wear - 0.5) * 0.18 + sand * (0.15 + 0.5 * sat(wear * 2.4 - 0.9)));
+            polish *= 1.0 - 0.5 * close * sat(wear * 2.0 - 0.7);
+            if (near < 0.03 && material != STREET) {
+                // Pits that the light catches.
+                float fine = 1.0 - smoothstep(0.008, 0.03, near);
+                vec3 q = at * 9.0;
+                lean += fine * 0.16 * (vec3(noise3(q), noise3(q + 31.0), noise3(q + 67.0)) - 0.5);
+            }
         }
-        albedo *= 1.0 - 0.45 * lines;
+        if (shape == BLOCK || dressed) {
+            // Edges are paler, where hands and time have been, and here and there something is chipped off.
+            vec3 far = shape == BLOCK ? inHalf - abs(inLocal) : vec3(1e3);
+            float second = min(max(far.x, far.y), min(max(far.y, far.z), max(far.x, far.z)));
+            float bevel = min(0.45, 0.22 * min(inHalf.x, min(inHalf.y, inHalf.z)));
+            float rub = shape == BLOCK ? 1.0 - smoothstep(0.0, bevel * 2.2 + near, second) : 0.0;
+            albedo *= 1.0 + 0.16 * rub * (1.0 - smoothstep(0.2, 1.0, near));
+        }
         // Under the street the same stone has gone dark and wet.
         float sunk = (1.0 - smoothstep(-130.0, -6.0, height)) * inside;
         // And so it does wherever a district falls apart.
@@ -113,33 +206,75 @@ void main() {
             crack = max(crack, part * finer * (1.0 - smoothstep(wide * 0.2, wide * 0.2 + near, away)) * min(1.0, 0.5 * wide / near));
             crack *= 1.0 - smoothstep(0.15, 0.3, near);
             albedo *= 1.0 - 0.9 * crack;
+            polish *= 1.0 - crack;
             glow += GLOW * 0.9 * crack * crack * district.w * smoothstep(0.15, 0.6, district.y) * (0.75 + 0.25 * sin(F.time * 1.3 + inward * 0.02));
         }
         if (material == STREET) {
             // A little darker than the walls: nobody should have to squint at the ground.
-            albedo *= 0.60;
-            wet = flatways ? 0.55 : 0.0;
+            albedo *= 0.62;
+            wet = max(wet, polish);
+            polish = 0.0;
         }
         if (shape == ARCH && mark == GILDED) {
             float r = length(vec2(inLocal.x, inLocal.y + inHalf.y)) / inHalf.x;
             gold = 1.0 - smoothstep(0.0, 1.0, (r - 0.872) * inHalf.x / max(near, 1e-3) + 0.5);
         }
     } else if (figure) {
-        // Paler than the walls, and without a joint.
-        albedo = vec3(0.70, 0.68, 0.645);
-        albedo *= 0.97 + 0.06 * fbm(vec3(inLocal.xz, inLocal.y * 0.3) * (6.0 / inHalf.x) + seed * 31.0, near * 6.0 / inHalf.x);
+        // Marble, paler than the walls. Folds are dark with dust, and what stands out is rubbed bright.
+        albedo = vec3(0.60, 0.58, 0.545);
+        bool great = shape == COLOSSUS || shape == WING && inHalf.y > 30.0;
+        float scale = great ? 0.045 : 2.2 / max(inHalf.x, 0.5);
+        vec3 at = inLocal * scale + seed * 61.0;
+        float foot = near * scale;
+        albedo *= great ? 0.97 + 0.06 * fbm(at * 0.5, foot * 0.5) : 0.94 + 0.12 * fbm(at * 0.9, foot * 0.9);
+        float vein = veins(at * vec3(0.9, 0.45, 0.9) + 1.7 * noise3(at * 0.4), foot);
+        albedo *= mix(vec3(1.0), vec3(0.80, 0.81, 0.84), vein * (great ? 0.0 : 0.8));
+        open = inWorn.x;
+        float rub = (inWorn.y - 0.5) * 2.0;
+        albedo *= mix(vec3(0.60, 0.565, 0.52), vec3(1.0), smoothstep(0.05, 0.75, open));
+        albedo *= 1.0 + 0.16 * max(rub, 0.0) + 0.30 * min(rub, 0.0);
+        // Dust lies on what faces up.
+        float dust = smoothstep(0.35, 0.9, N.y) * (0.5 + 0.5 * fbm(at * 3.0, foot * 3.0));
+        albedo = mix(albedo, vec3(0.60, 0.575, 0.535), 0.45 * dust);
+        polish = (1.0 - dust) * smoothstep(0.2, 0.8, open) * (great ? 0.35 : 0.75);
+        if (great) {
+            // Nobody has a stone this large. The joints say how large it is.
+            vec3 la = abs(inLocalNormal);
+            vec2 on = la.x > la.z ? inLocal.zy : inLocal.xy, lp = vec2(near), side;
+            float own, joints = courses(on, vec2(21.0, 11.5), 0.17, lp, side, own);
+            albedo *= (1.0 - 0.60 * joints) * (1.0 + 0.16 * (own - 0.5) * (1.0 - smoothstep(0.8, 4.0, near)));
+            lean.y += side.y * 0.5;
+        }
+        if (near < 0.06) {
+            // Marks of the rasp, and the crystals of the marble.
+            float close = 1.0 - smoothstep(0.015, 0.06, near);
+            vec3 q = inLocal * 7.0 + seed * 31.0;
+            lean += close * 0.12 * (vec3(noise3(q), noise3(q + 31.0), noise3(q + 67.0)) - 0.5);
+            albedo *= 1.0 + close * 0.10 * (fbm(inLocal * 24.0, near * 24.0) - 0.5);
+        }
         float sunk = (1.0 - smoothstep(-130.0, -6.0, height)) * inside;
         albedo *= mix(1.0, 0.45, max(sunk, 0.8 * smoothstep(0.35, 1.0, district.y) * inside));
     } else if (material == TIMBER) {
         float grain = fbm(vec3(inLocal.xz * 3.0, inLocal.y * 3.0) * (inHalf.y > max(inHalf.x, inHalf.z) ? vec3(1, 1, 0.05) : vec3(0.3, 0.3, 1)) + seed * 50.0, near * 3.0);
-        albedo = vec3(0.150, 0.112, 0.082) * (0.75 + 0.5 * grain);
+        albedo = vec3(0.150, 0.112, 0.082) * (0.55 + 0.9 * grain);
+        vec3 far = inHalf - abs(inLocal);
+        float second = min(max(far.x, far.y), min(max(far.y, far.z), max(far.x, far.z)));
+        albedo *= 1.0 + 0.5 * (1.0 - smoothstep(0.02, 0.12 + near, second)) * (1.0 - smoothstep(0.05, 0.3, near));
     } else if (material == IRON) {
-        albedo = vec3(0.060, 0.058, 0.060);
-        wet = 0.25;
+        float beaten = near < 0.3 ? fbm(inLocal * 2.6 + seed * 40.0, near * 2.6) : 0.5;
+        albedo = mix(vec3(0.055, 0.054, 0.058), vec3(0.105, 0.066, 0.045), smoothstep(0.48, 0.75, beaten));
+        polish = 0.5 - 0.4 * smoothstep(0.48, 0.75, beaten);
+        wet = 0.18;
     } else if (material == VESSEL) {
         // Smoother than anything else in the city, and darker.
         albedo = vec3(0.34, 0.335, 0.33) * (0.96 + 0.08 * fbm(vec3(inLocal.y * 0.012, inLocal.xz * 0.003), pixel * 0.012));
         wet = 0.35;
+        // Plates, so thin between them that you have to know.
+        vec3 on = inLocal / inHalf.y;
+        float round_ = max(length(on.xz), 0.05), turnAt = atan(on.z, on.x), s1, s2;
+        float plate = max(groove(inLocal.y, inHalf.y / 5.5, 0.35, near, s1),
+                          groove(turnAt * round_ * inHalf.y + 1.7 * floor(inLocal.y / inHalf.y * 5.5) * 13.0, round_ * inHalf.y * 6.28318 / 18.0, 0.35, near, s2) * step(0.3, round_));
+        albedo *= 1.0 - 0.40 * plate;
         // What is in it shows through one seam.
         // It grows thinner and redder as that is spent.
         float left = districtAt(inward + inLocal.x).z;
@@ -155,13 +290,16 @@ void main() {
     }
 
     // ---- Light ----
-    float ndl = dot(N, F.sun);
+    vec3 M = normalize(N + lean - N * dot(N, lean));
+    float ndl = dot(M, F.sun) * step(0.0, dot(N, F.sun));
     float facing = max(ndl, 0.0), sun = 0.0;
     if (facing > 0.0 && inside > 0.0) sun = (even ? sunOn(inPos, N, facing) : sunlit(inPos, N) * smoothstep(0.0, 0.12, ndl)) * inside * lit;
     // A wall that the light only grazes would be dark, and all walls are grazed here.
     float strength = mix(facing, 1.0, 0.22) * step(1e-4, facing);
+    // But a figure has to be modelled by it, and what is deep in a fold sees less of the sun as well.
+    if (figure) strength = facing * mix(0.35, 1.0, open) * 0.92;
     vec3 color = albedo * SUN_COLOR * strength * sun;
-    vec3 fill = fillOn(N, powerAt(height), inside, height, lit);
+    vec3 fill = fillOn(M, powerAt(height), inside, height, lit) * mix(0.30, 1.0, open);
     // The mains, along both walls of the underlayer.
     if (lit > 0.0 && height < 4.0 && inside > 0.0 && F.across + inPos.z < 500.0) {
         for (int i = 0; i < 2; i++) {
@@ -171,14 +309,20 @@ void main() {
         }
     }
     color += albedo * fill * 0.34;
-    vec3 mirror = reflect(-V, N);
-    float fresnel = 0.05 + 0.75 * pow(1.0 - sat(dot(N, V)), 5.0);
+    vec3 mirror = reflect(-V, M);
+    float fresnel = 0.05 + 0.75 * pow(1.0 - sat(dot(M, V)), 5.0);
+    if (polish > 0.0 && inside > 0.0) {
+        // Rubbed stone: a soft shine from the sun, and a wide one from the end of the hall.
+        float half_ = sat(dot(M, normalize(V + F.sun)));
+        color += polish * SUN_COLOR * sun * step(1e-4, facing) * (0.16 * pow(half_, 28.0) + 0.05 * pow(half_, 7.0)) * open;
+        color += polish * HEART * (0.10 + 1.2 * fresnel) * pow(sat(0.5 - 0.5 * mirror.x), 5.0) * 0.55 * mix(0.15, 1.0, powered) * inside * open * lit;
+    }
     // What is polished holds a long reflection of the light at the end of the hall.
     color += wet * fresnel * HEART * 2.6 * pow(sat(-mirror.x), 24.0) * mix(0.15, 1.0, powered) * inside;
     color += wet * fresnel * SUN_COLOR * sun * pow(sat(dot(mirror, F.sun)), 50.0) * 2.0;
     float bounce = inside * (dot(albedo, vec3(0.33)) + wet * fresnel);
     bounce *= mix(0.05, 1.0, lit);
-    if (inside > 0.0) bounce *= litAround(inPos, N, mirror, wet * 0.6);
+    if (inside > 0.0) bounce *= litAround(inPos, M, mirror, wet * 0.6) * mix(0.35, 1.0, open);
 
     // Light leaves through the gate and rakes the wall around it.
     if (inside < 1.0) {
@@ -192,7 +336,7 @@ void main() {
         color = albedo * vec3(1.5, 1.42, 1.3) * pow(sat(dot(N, vec3(0.52, 0.80, 0.30))), 1.3);
     }
     // Eyes that are used to the dark make more of it.
-    color += albedo * LAMP * mix(2.3, mix(3.0, 1.5, powerAt(height)), lit) * lampOn(inPos, N);
+    color += albedo * LAMP * mix(2.3, mix(3.0, 1.5, powerAt(height)), lit) * lampOn(inPos, M) * mix(0.4, 1.0, open);
 
     if (gold > 0.0) {
         // Leaf: it takes its light from the same places, and gives a little more than it takes.

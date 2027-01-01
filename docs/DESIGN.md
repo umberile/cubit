@@ -199,7 +199,8 @@ Before this the game looked like an antique engraving, in the style Refined Engr
 - **One light.** It falls from above and far away. You arrive in shade and walk towards brightness, and masses under the vault throw bands of shadow across the street.
 - **No glare.** Sunlit stone stays below white, so that a bright hall can be looked at for an hour.
 - **Below is dark, and readable.** The lamp matters there, but shapes can be told apart without it.
-- **Figures are the only ornament.** They are cut from one block with their wings.
+- **Figures are the main ornament.** They are cut from one block with their wings: some pray, some weep, and some wear a veil over the face.
+- **Stone is cut, never poured.** Walls are laid in courses, arches are built of wedges, edges carry mouldings, and every surface shows the tool that made it. Without that the city looked like a model in clay. Large walls stay calm all the same: joints are thin, and fade out with distance.
 
 *Still to do:* a way to mark what you can use or should fear, without lines.
 
@@ -304,6 +305,8 @@ A 32-bit float can only place things to within about 12 cm at the edge of the ci
 
 - The city is built from a few **shapes** placed as instances. Each piece is 36 bytes on the GPU.
 - Detail comes in three **tiers** that only ever add to each other. Distant views use the first tier, so there is no separate simplification step.
+- Most shapes are calculated when the game starts. Mouldings, plinths, balusters and arches are made as a mason makes them, by drawing a template along a line, around a corner, an axis or an arch (`masonry.rs`).
+- Statues are **carved while the game is built** (`crates/render/carve`). A figure is described as a distance field, covered with triangles in a way that keeps sharp creases, and then simplified to three versions. Each statue picks its version by how large it looks. How deep in a fold a place lies, and whether it is an edge, is worked out at the same time, so the shader can darken the one and wear down the other.
 - Generation uses integer hashing and basic arithmetic only. Functions such as `sin` give slightly different answers on different machines, and everyone must get the same city. A test fingerprints the result.
 
 - The plan works from large to small: wedge, storey, hall, reach, cell. Any place can be generated without its surroundings.

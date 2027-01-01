@@ -22,6 +22,7 @@ One scene and seven 3D styles you can switch between while standing in it: Basil
 - [x] Seven styles, the same viewpoints, switching in place
 - [x] Frame rate and GPU time in the title bar
 - [x] A direction: **Tenebrae**, after Refined Engraving turned out to tire the eyes, and a palette of four colors that each mean something
+- [x] Statues, arches, columns and paving that look cut from stone, after a first version that looked like clay
 - [ ] Measured on a real graphics card
 
 ## M2: A body

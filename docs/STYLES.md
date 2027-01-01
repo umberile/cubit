@@ -40,9 +40,12 @@ These things stay the same in every style, because the player stands on them:
 
 A piece is a shape stretched to a box, with a rotation, a material number (0-255, yours to define;
 Engraving keeps the upper four bits for `Frame::mark`, which tells its shader which way a wall faces) and a random seed. Slots 0-3 are shared shapes,
-which a style may also replace for itself. Slots from `Shape::OWN` to 15 are yours: fill them
+which a style may also replace for itself. Slots from `Shape::OWN` to `Shape::COUNT` are yours: fill them
 in `Look::shapes` with `ShapeSet::define`. Meshes stay within -1..1, wind counter-clockwise seen from
 outside, and can carry smooth or flat normals. `define_far` gives a cheaper one for the distance.
+`masonry.rs` turns a profile into mouldings, plinths, balusters and arches. `define_carved` takes a figure
+from `crates/render/carve`, which is carved while the game is built and has a third, finest version for
+close by. The player collides with the near version, which is the middle one of a figure.
 
 Large walls should be `Shape::BLOCK`. Only those hide what is behind them when hiding is on, so a block
 must never have holes cut into it by its shader. Everything see-through is glass.

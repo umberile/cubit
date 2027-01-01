@@ -9,6 +9,8 @@ layout(location = 2) centroid out vec3 outLocal;
 layout(location = 3) centroid out vec3 outLocalNormal;
 layout(location = 4) flat out vec3 outHalf;
 layout(location = 5) flat out uint outTag;
+// How open a place on carved stone is, and whether it is a crease or an edge.
+layout(location = 6) centroid out vec2 outWorn;
 
 vec3 rotate(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
 
@@ -46,6 +48,7 @@ void main() {
     outLocalNormal = normal;
     outHalf = inst.halfSize;
     outTag = inst.tag;
+    outWorn = v.worn;
     int camera = int(push.params.x);
     mat4 proj = camera == 0 ? F.viewProj : camera == 5 ? F.lampProj : F.shadowProj[min(camera - 1, 3)];
     gl_Position = proj * vec4(outPos, 1.0);

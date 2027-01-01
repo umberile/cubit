@@ -12,12 +12,12 @@ use std::f32::consts::{PI, TAU};
 
 // Must match the slots in `crates/world/src/styles/engraving.rs`.
 pub const COLOSSUS: Shape = Shape(4);
-const WING: Shape = Shape(5);
+pub const WING: Shape = Shape(5);
 pub const ANGEL: Shape = Shape(6);
 const CHOIR: Shape = Shape(7);
 const ROSE: Shape = Shape(8);
 const POINTED: Shape = Shape(9);
-const ROUND: Shape = Shape(10);
+pub const ROUND: Shape = Shape(10);
 const STAIR: Shape = Shape(11);
 const WEDGE: Shape = Shape(12);
 const CHAIN: Shape = Shape(13);
@@ -298,39 +298,6 @@ fn pinions(m: &mut Meshes, size: Vec3, wings: &Pinions, cuts: usize) {
     }
 }
 
-/// The same wings cut from one block with the body, for a style in which nothing hides how a wing of
-/// loose feathers is made. What is left of the feathers are the grooves between them.
-fn carved(p: Vec3, wings: &Pinions) -> f32 {
-    /// Cloth is thinner than this, but it has to be found by the grid of `sculpt`.
-    const THICK: f32 = 1.7;
-    let flat = |q: Vec3| q * Vec3::new(1.0, 1.0, THICK);
-    let q = flat(Vec3::new(p.x.abs(), p.y, p.z));
-    let count = 5;
-    // The narrower the wing, the narrower its feathers.
-    let wide = wings.tips[3].0 / 1.96;
-    let mut d = f32::MAX;
-    for (layer, length, radius) in [(0.0, 0.92, 0.27), (1.0, 0.44, 0.27)] {
-        for i in 0..count {
-            let t = (i as f32 + 0.35) / count as f32;
-            let root = bezier(wings.bone, t) * Vec2::new(0.84, 0.94);
-            let tip = root.lerp(bezier(wings.tips, t) * Vec2::new(0.84, 1.0), length);
-            let z = -wings.back - wings.sweep * 0.7 * (t * PI).sin() + 0.13 * layer;
-            d = join(d, limb(q, flat(root.extend(z)), flat(tip.extend(z - 0.05)), radius * wide, radius * wide * 0.72), 0.06);
-        }
-    }
-    d * 0.8
-}
-
-/// An angel, and a giant, as `carved` has them.
-pub fn carved_angel(m: &mut Meshes) {
-    const SIZE: Vec3 = Vec3::new(2.0, 4.6, 1.2);
-    sculpt(m, SIZE, SIZE.x, [36, 38, 20], |p| join(praying(p), carved(p, &FOLDED), 0.15));
-}
-
-pub fn carved_colossus(m: &mut Meshes, cuts: [usize; 3]) {
-    sculpt(m, GIANT, GIANT.x, cuts, |p| join(giant(p), carved(p, &MANTLED), 0.10));
-}
-
 /// An angel at rest with its wings folded behind it.
 fn angel(m: &mut Meshes) {
     const SIZE: Vec3 = Vec3::new(2.0, 4.6, 1.2);
@@ -363,7 +330,7 @@ const WING_OUTLINE: [(f32, f32); 7] =
     [(0.12, 0.30), (0.36, -0.75), (0.62, -0.86), (0.80, -0.30), (0.90, 0.45), (0.72, 0.90), (0.34, 0.98)];
 
 /// The same outline in a dozen triangles. Only good from the front.
-pub fn distant_figure(m: &mut Meshes, at: Vec3, size: Vec3) {
+fn distant_figure(m: &mut Meshes, at: Vec3, size: Vec3) {
     let place = |x: f32, y: f32, z: f32| at + Vec3::new(x, y, z) * size;
     for s in [-1.0, 1.0] {
         let out = Vec3::new(s * 0.6, 0.0, 1.0);

@@ -1,4 +1,5 @@
-//! Compiles the GLSL shaders to SPIR-V so the finished executable is self-contained.
+//! Compiles the GLSL shaders to SPIR-V and carves the statues, so the finished executable is
+//! self-contained.
 
 use glslang::{
     Compiler, CompilerOptions, Program, Shader, ShaderInput, ShaderMessage, ShaderSource, ShaderStage,
@@ -6,11 +7,32 @@ use glslang::{
 };
 use std::{env, fs, path::Path};
 
+#[path = "carve/mod.rs"]
+mod carve;
+#[path = "src/sculpt.rs"]
+#[allow(dead_code)]
+mod sculpt;
+
 fn main() {
     println!("cargo:rerun-if-changed=shaders");
     let out = env::var("OUT_DIR").unwrap();
     let compiler = Compiler::acquire().expect("glslang");
     compile_folder(compiler, Path::new("shaders"), Path::new(&out));
+    carve_statues(Path::new(&out));
+}
+
+/// Carving takes half a minute, so it is only done when the tools or the figures have changed.
+fn carve_statues(out: &Path) {
+    println!("cargo:rerun-if-changed=carve");
+    println!("cargo:rerun-if-changed=src/sculpt.rs");
+    let files = ["carve/mod.rs", "carve/stone.rs", "carve/figures.rs", "src/sculpt.rs"];
+    let now: String = files.iter().map(|f| fs::read_to_string(f).unwrap()).collect();
+    let done = out.join("carved");
+    if fs::read_to_string(&done).is_ok_and(|then| then == now) {
+        return;
+    }
+    carve::all(out);
+    fs::write(done, now).unwrap();
 }
 
 /// Compiles `shaders/a/b.frag` to `a_b.frag.spv`.

@@ -1,4 +1,5 @@
-//! The four shapes, as vertices the scene shader stretches to size.
+//! Shapes, as vertices the scene shader stretches to size: the common ones, and a slot for each that a
+//! style adds.
 
 use bytemuck::{Pod, Zeroable};
 use crate::styles::look;
@@ -13,6 +14,9 @@ pub struct Vertex {
     /// Axes along which the vertex is pulled in by the bevel's width.
     pub inset: [f32; 3],
     pub normal: [f32; 3],
+    /// How open the place is, from 0 deep in a fold to 1, and whether it is a crease (0), even (0.5) or
+    /// an edge (1). Only carved stone knows.
+    pub worn: [f32; 2],
 }
 
 /// One style's shapes: an index range for every slot.
@@ -21,6 +25,9 @@ pub struct ShapeSet {
     pub near: [Range<u32>; Shape::COUNT],
     /// Used at a distance, where detail would be wasted. The same as `near` unless set.
     pub far: [Range<u32>; Shape::COUNT],
+    /// Used for a single piece when you stand in front of it. The same as `near` unless set. The body
+    /// still touches `near`.
+    pub close: [Range<u32>; Shape::COUNT],
 }
 
 impl ShapeSet {
@@ -28,12 +35,26 @@ impl ShapeSet {
     pub fn define(&mut self, m: &mut Meshes, shape: Shape, build: impl FnOnce(&mut Meshes)) {
         let range = m.record(build);
         self.near[shape.0 as usize] = range.clone();
+        self.close[shape.0 as usize] = range.clone();
         self.far[shape.0 as usize] = range;
     }
 
     /// Gives a slot a cheaper version for the distance.
     pub fn define_far(&mut self, m: &mut Meshes, shape: Shape, build: impl FnOnce(&mut Meshes)) {
         self.far[shape.0 as usize] = m.record(build);
+    }
+
+    /// Fills a slot with something that was carved while the game was built: close, near and far.
+    pub fn define_carved(&mut self, m: &mut Meshes, shape: Shape, bytes: &[u8]) {
+        let mut rest = bytes;
+        let [close, near, far] = [(); 3].map(|_| m.record(|m| m.carving(&mut rest)));
+        let i = shape.0 as usize;
+        (self.close[i], self.near[i], self.far[i]) = (close, near, far);
+    }
+
+    /// Whether each piece of this shape chooses by its own distance how finely it is drawn.
+    pub fn is_carved(&self, shape: usize) -> bool {
+        self.close[shape] != self.near[shape]
     }
 }
 
@@ -64,8 +85,30 @@ impl Meshes {
     /// `inset` marks the axes along which the vertex is pulled in by the bevel; zero for none.
     /// `normal` is in the shape's own space, before it is stretched.
     pub fn vertex(&mut self, pos: Vec3, inset: Vec3, normal: Vec3) -> u32 {
-        self.vertices.push(Vertex { pos: pos.into(), inset: inset.into(), normal: normal.into() });
+        self.vertices.push(Vertex { pos: pos.into(), inset: inset.into(), normal: normal.into(), worn: [1.0, 0.5] });
         self.vertices.len() as u32 - 1
+    }
+
+    /// Reads one mesh written by `Carving::write` in `carve/stone.rs`, and leaves what comes after it.
+    fn carving(&mut self, bytes: &mut &[u8]) {
+        let mut take = |n: usize| {
+            let (now, rest) = bytes.split_at(n);
+            *bytes = rest;
+            now
+        };
+        let count = |b: &[u8]| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize;
+        let (corners, triangles) = (count(take(4)), count(take(4)));
+        let first = self.vertices.len() as u32;
+        for c in take(corners * 14).chunks_exact(14) {
+            let n = |i: usize| i16::from_le_bytes([c[i * 2], c[i * 2 + 1]]) as f32 / 32767.0;
+            self.vertices.push(Vertex {
+                pos: [n(0), n(1), n(2)],
+                inset: [0.0; 3],
+                normal: [n(3), n(4), n(5)],
+                worn: [c[12] as f32 / 255.0, c[13] as f32 / 255.0],
+            });
+        }
+        self.indices.extend(take(triangles * 12).chunks_exact(4).map(|b| first + count(b) as u32));
     }
 
     /// Adds a triangle, wound so that it faces the way its vertices' normals do.
@@ -272,23 +315,42 @@ mod tests {
         let set = m.common();
         let common = [Shape::BLOCK, Shape::COLUMN, Shape::ARCH, Shape::CRYSTAL].map(|s| s.0 as usize);
         for (i, r) in common.iter().flat_map(|&s| [(s, &set.near[s]), (s, &set.far[s])]) {
-            let key = |i: u32| (place(&m.vertices[i as usize]) * 1000.0).round().as_ivec3();
-            let mut edges = std::collections::HashMap::new();
-            let mut volume = 0.0;
-            for t in m.indices[r.start as usize..r.end as usize].chunks(3) {
-                let k = [key(t[0]), key(t[1]), key(t[2])];
-                volume += k[0].as_dvec3().dot(k[1].as_dvec3().cross(k[2].as_dvec3()));
-                for e in 0..3 {
-                    *edges.entry((k[e], k[(e + 1) % 3])).or_insert(0) += 1;
-                }
+            // The crystal is open at the foot, which is always buried.
+            check(&m, r, 1000.0, i != Shape::CRYSTAL.0 as usize, &format!("shape {i}"));
+        }
+    }
+
+    fn check(m: &Meshes, r: &Range<u32>, fine: f32, closed: bool, name: &str) {
+        let key = |i: u32| (place(&m.vertices[i as usize]) * fine).round().as_ivec3();
+        let mut edges = std::collections::HashMap::new();
+        let mut volume = 0.0;
+        for t in m.indices[r.start as usize..r.end as usize].chunks(3) {
+            let k = [key(t[0]), key(t[1]), key(t[2])];
+            volume += k[0].as_dvec3().dot(k[1].as_dvec3().cross(k[2].as_dvec3()));
+            for e in (0..3).filter(|&e| k[e] != k[(e + 1) % 3]) {
+                *edges.entry((k[e], k[(e + 1) % 3])).or_insert(0) += 1;
             }
-            assert!(volume > 0.0, "shape {i} is inside out");
-            if i == Shape::CRYSTAL.0 as usize {
-                continue; // Open at the foot, which is always buried.
+        }
+        assert!(volume > 0.0, "{name} is inside out");
+        for (&(a, b), n) in edges.iter().filter(|_| closed) {
+            assert_eq!(edges.get(&(b, a)), Some(n), "{name} has a hole at {a} {b}");
+        }
+    }
+
+    /// Statues are seen from all around, and from as near as you like.
+    #[test]
+    fn carved_figures_are_closed_and_come_in_three_sizes() {
+        let mut m = Meshes::default();
+        let mut set = m.common();
+        (look(Style::PLAYED).shapes)(&mut m, &mut set);
+        let carved: Vec<usize> = (0..Shape::COUNT).filter(|&s| set.is_carved(s)).collect();
+        assert_eq!(carved.len(), 5, "three angels, a giant and a wing");
+        for s in carved {
+            let versions = [&set.close[s], &set.near[s], &set.far[s]];
+            for (i, r) in versions.into_iter().enumerate() {
+                check(&m, r, 32767.0, true, &format!("carved shape {s}, version {i}"));
             }
-            for (&(a, b), n) in &edges {
-                assert_eq!(edges.get(&(b, a)), Some(n), "shape {i} has a hole at {a} {b}");
-            }
+            assert!(versions.windows(2).all(|v| v[0].len() > v[1].len() * 2), "shape {s} does not get simpler far away");
         }
     }
 
@@ -298,7 +360,7 @@ mod tests {
             let mut m = Meshes::default();
             let mut set = m.common();
             (look(style).shapes)(&mut m, &mut set);
-            for (slot, r) in set.near.iter().chain(&set.far).enumerate() {
+            for (slot, r) in set.near.iter().chain(&set.far).chain(&set.close).enumerate() {
                 assert_eq!(r.len() % 3, 0);
                 for &i in &m.indices[r.start as usize..r.end as usize] {
                     let v = &m.vertices[i as usize];
