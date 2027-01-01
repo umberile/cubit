@@ -16,6 +16,7 @@ use crate::styles::Style;
 use glam::{IVec3, Quat, Vec3};
 use Material::*;
 
+pub mod tenebrae;
 mod works;
 
 /// Must match the constants in `crates/render/shaders/engraving/surface.frag`.
@@ -35,6 +36,10 @@ enum Material {
     Timber = 7,
     /// Bare paper, or a gold halo in the refined version.
     Light = 8,
+    /// Only in Tenebrae: a main that still carries power.
+    Ember = 9,
+    /// Only in Tenebrae: what the reserve of the city is kept in.
+    Vessel = 10,
 }
 
 impl From<Material> for u8 {
@@ -65,6 +70,9 @@ const WEDGE: Shape = Shape(12);
 const CHAIN: Shape = Shape(13);
 const WHEEL: Shape = Shape(14);
 const CAGE: Shape = Shape(15);
+/// Smooth, and exactly round when its three half-sizes are equal. Only in Tenebrae, which has no wheels
+/// of figures.
+const ORB: Shape = ROSE;
 
 /// Turns a shape to face the other way.
 const ABOUT: Quat = Quat::from_xyzw(0.0, 1.0, 0.0, 0.0);

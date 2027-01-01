@@ -159,7 +159,7 @@ fn only_these_things_are_parts() {
                 kinds.extend(out.iter().map(|p| p.part).filter(|p| *p != 0));
             }
         }
-        let engraved = matches!(style, Style::Engraving | Style::Refined);
+        let engraved = style.is_whole();
         assert!(kinds.iter().all(|p| Kind::of(*p).is_some()));
         assert_eq!(kinds.is_empty(), !engraved, "{style:?}");
     }

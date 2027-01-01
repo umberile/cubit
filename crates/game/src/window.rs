@@ -412,6 +412,7 @@ impl App {
                     KeyCode::Digit4,
                     KeyCode::Digit5,
                     KeyCode::Digit6,
+                    KeyCode::Digit7,
                 ];
                 let views = [KeyCode::F1, KeyCode::F2, KeyCode::F3, KeyCode::F4, KeyCode::F5];
                 if let Some(i) = digits.iter().position(|k| *k == code) {

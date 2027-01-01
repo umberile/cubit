@@ -10,6 +10,7 @@ mod lattice;
 mod monolith;
 mod ossuary;
 mod refined;
+mod tenebrae;
 
 /// Names a compiled shader: `spirv!("monolith_surface.frag")` is `shaders/monolith/surface.frag`.
 macro_rules! spirv {
@@ -50,5 +51,6 @@ pub fn look(style: Style) -> Look {
         Style::Lattice => lattice::look(),
         Style::Ossuary => ossuary::look(),
         Style::Refined => refined::look(),
+        Style::Tenebrae => tenebrae::look(),
     }
 }

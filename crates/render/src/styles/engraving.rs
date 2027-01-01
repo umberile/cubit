@@ -11,9 +11,9 @@ use glam::{Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 
 // Must match the slots in `crates/world/src/styles/engraving.rs`.
-const COLOSSUS: Shape = Shape(4);
+pub const COLOSSUS: Shape = Shape(4);
 const WING: Shape = Shape(5);
-const ANGEL: Shape = Shape(6);
+pub const ANGEL: Shape = Shape(6);
 const CHOIR: Shape = Shape(7);
 const ROSE: Shape = Shape(8);
 const POINTED: Shape = Shape(9);
@@ -23,6 +23,8 @@ const WEDGE: Shape = Shape(12);
 const CHAIN: Shape = Shape(13);
 const WHEEL: Shape = Shape(14);
 const CAGE: Shape = Shape(15);
+/// Only in Tenebrae, which has no wheels of figures.
+pub const ORB: Shape = ROSE;
 
 pub fn look() -> Look {
     Look {
@@ -161,7 +163,12 @@ fn sculpt(m: &mut Meshes, size: Vec3, wide: f32, cuts: [usize; 3], field: impl F
         Vec3::new(wide, size.y, size.z) * Vec3::new(t.x * 2.0 - 1.0, t.y * (3.0 - t.y), t.z * 2.0 - 1.0)
     };
     let m = std::cell::RefCell::new(m);
-    let mut vertex = |p: Vec3, n: Vec3| m.borrow_mut().vertex(p / size - Vec3::Y, Vec3::ZERO, n * size);
+    let foot = corner(0, 1, 0).y;
+    let mut vertex = |p: Vec3, n: Vec3| {
+        // The lowest layer is empty, and whatever ends above it would float.
+        let p = if p.y < foot { p.with_y(0.0) } else { p };
+        m.borrow_mut().vertex(p / size - Vec3::Y, Vec3::ZERO, n * size)
+    };
     skin(cuts, corner, field, 0.02, &mut vertex, |[a, b, c, d]| m.borrow_mut().quad(a, b, c, d));
 }
 
@@ -291,6 +298,39 @@ fn pinions(m: &mut Meshes, size: Vec3, wings: &Pinions, cuts: usize) {
     }
 }
 
+/// The same wings cut from one block with the body, for a style in which nothing hides how a wing of
+/// loose feathers is made. What is left of the feathers are the grooves between them.
+fn carved(p: Vec3, wings: &Pinions) -> f32 {
+    /// Cloth is thinner than this, but it has to be found by the grid of `sculpt`.
+    const THICK: f32 = 1.7;
+    let flat = |q: Vec3| q * Vec3::new(1.0, 1.0, THICK);
+    let q = flat(Vec3::new(p.x.abs(), p.y, p.z));
+    let count = 5;
+    // The narrower the wing, the narrower its feathers.
+    let wide = wings.tips[3].0 / 1.96;
+    let mut d = f32::MAX;
+    for (layer, length, radius) in [(0.0, 0.92, 0.27), (1.0, 0.44, 0.27)] {
+        for i in 0..count {
+            let t = (i as f32 + 0.35) / count as f32;
+            let root = bezier(wings.bone, t) * Vec2::new(0.84, 0.94);
+            let tip = root.lerp(bezier(wings.tips, t) * Vec2::new(0.84, 1.0), length);
+            let z = -wings.back - wings.sweep * 0.7 * (t * PI).sin() + 0.13 * layer;
+            d = join(d, limb(q, flat(root.extend(z)), flat(tip.extend(z - 0.05)), radius * wide, radius * wide * 0.72), 0.06);
+        }
+    }
+    d * 0.8
+}
+
+/// An angel, and a giant, as `carved` has them.
+pub fn carved_angel(m: &mut Meshes) {
+    const SIZE: Vec3 = Vec3::new(2.0, 4.6, 1.2);
+    sculpt(m, SIZE, SIZE.x, [36, 38, 20], |p| join(praying(p), carved(p, &FOLDED), 0.15));
+}
+
+pub fn carved_colossus(m: &mut Meshes, cuts: [usize; 3]) {
+    sculpt(m, GIANT, GIANT.x, cuts, |p| join(giant(p), carved(p, &MANTLED), 0.10));
+}
+
 /// An angel at rest with its wings folded behind it.
 fn angel(m: &mut Meshes) {
     const SIZE: Vec3 = Vec3::new(2.0, 4.6, 1.2);
@@ -323,7 +363,7 @@ const WING_OUTLINE: [(f32, f32); 7] =
     [(0.12, 0.30), (0.36, -0.75), (0.62, -0.86), (0.80, -0.30), (0.90, 0.45), (0.72, 0.90), (0.34, 0.98)];
 
 /// The same outline in a dozen triangles. Only good from the front.
-fn distant_figure(m: &mut Meshes, at: Vec3, size: Vec3) {
+pub fn distant_figure(m: &mut Meshes, at: Vec3, size: Vec3) {
     let place = |x: f32, y: f32, z: f32| at + Vec3::new(x, y, z) * size;
     for s in [-1.0, 1.0] {
         let out = Vec3::new(s * 0.6, 0.0, 1.0);
@@ -397,11 +437,13 @@ fn rose(m: &mut Meshes, count: usize, sides: usize) {
     }
 }
 
+/// Half the box a giant is sculpted in.
+const GIANT: Vec3 = Vec3::new(1.28, 4.0, 0.77);
+
 /// A giant with its lower wings. The raised ones are pieces of their own.
 fn colossus(m: &mut Meshes, cuts: [usize; 3], feather: usize) {
-    const SIZE: Vec3 = Vec3::new(1.28, 4.0, 0.77);
-    sculpt(m, SIZE, 1.0, cuts, giant);
-    pinions(m, SIZE, &MANTLED, feather);
+    sculpt(m, GIANT, 1.0, cuts, giant);
+    pinions(m, GIANT, &MANTLED, feather);
 }
 
 /// One raised wing in the XY plane. The shoulder is at the lower left; the tip is at the upper

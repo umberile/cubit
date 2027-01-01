@@ -255,7 +255,7 @@ mod tests {
 
     #[test]
     fn a_long_fall_breaks_you_once_and_you_get_up_again() {
-        let mut p = Player::at(&Camera::looking([1.4, 30.0, 14.0], [0.0, 0.0]), Style::Refined, Arc::default());
+        let mut p = Player::at(&Camera::looking([1.4, 30.0, 14.0], [0.0, 0.0]), Style::PLAYED, Arc::default());
         let mut events = Vec::new();
         let mut shut = 0.0f32;
         for _ in 0..900 {
@@ -270,7 +270,7 @@ mod tests {
 
     #[test]
     fn falling_out_of_the_gate_ends_back_inside() {
-        let mut p = Player::at(&Camera::looking([-1.0, 0.0, 0.0], [0.0, 0.0]), Style::Refined, Arc::default());
+        let mut p = Player::at(&Camera::looking([-1.0, 0.0, 0.0], [0.0, 0.0]), Style::PLAYED, Arc::default());
         let mut events = Vec::new();
         for _ in 0..6000 {
             events.extend(p.step(&Wish::default(), 1.0 / 90.0));
@@ -303,13 +303,13 @@ mod tests {
             (Stop { side: 3, level: -4, hall: -7, g: 464 }, 12.0),
             (Stop { side: 0, level: 155, hall: 46, g: 428 }, 1e9),
         ] {
-            let mut p = Player::at(&Camera::at_view(0), Style::Refined, Arc::default());
+            let mut p = Player::at(&Camera::at_view(0), Style::PLAYED, Arc::default());
             p.leave(from, to);
             let events = live(&mut p, Wish::default(), loads);
             let [Event::Carried, Event::Arrived(j)] = events[..] else { panic!("{events:?}") };
             assert_eq!((j.to, p.home, stop_near(p.body.feet)), (to, Some(to), Some(to)));
             assert_eq!((p.closed(), p.wounds.black(), p.solids.leaks), (0.0, 1, 0));
-            assert!(p.body.feet.distance(to.landing(Style::Refined).unwrap()) < 0.3, "ended at {}", p.body.feet);
+            assert!(p.body.feet.distance(to.landing(Style::PLAYED).unwrap()) < 0.3, "ended at {}", p.body.feet);
             assert!(j.loaded.is_some() == (loads < 30.0));
         }
     }
@@ -317,7 +317,7 @@ mod tests {
     #[test]
     fn another_style_buries_nobody_at_a_cage() {
         let to = Stop { side: 1, level: -2, hall: 3, g: 128 };
-        for (old, new) in [(Style::Refined, Style::Lattice), (Style::Lattice, Style::Refined), (Style::Engraving, Style::Ossuary)] {
+        for (old, new) in [(Style::PLAYED, Style::Lattice), (Style::Lattice, Style::PLAYED), (Style::Engraving, Style::Ossuary)] {
             let mut p = Player::at(&Camera::at_view(0), old, Arc::default());
             p.leave(Stop { side: 0, level: 0, hall: 0, g: 1 }, to);
             // Once in the middle of the sleep, and once more after it.
@@ -337,7 +337,7 @@ mod tests {
     #[test]
     fn whoever_falls_into_the_centre_wakes_at_the_last_cage() {
         let hall = cubit_world::city::Address { side: 1, hall: 0, storey: 5 };
-        let mut p = Player::at(&Camera::within(hall, [5879.5, EYE, 5.0], [0.0; 2]), Style::Refined, Arc::default());
+        let mut p = Player::at(&Camera::within(hall, [5879.5, EYE, 5.0], [0.0; 2]), Style::PLAYED, Arc::default());
         let last = Stop { side: 1, level: 5, hall: 2, g: 1448 };
         p.home = Some(last);
         let walk = Wish { walk: glam::Vec3::NEG_X, run: true, ..Wish::default() };
@@ -354,7 +354,7 @@ mod tests {
             }
         }
         assert!(shut > 5.0, "the eyes opened after {shut} s");
-        assert!(p.body.feet.distance(last.landing(Style::Refined).unwrap()) < 60.0, "woke up at {}", p.body.feet);
+        assert!(p.body.feet.distance(last.landing(Style::PLAYED).unwrap()) < 60.0, "woke up at {}", p.body.feet);
         assert_eq!(p.solids.leaks, 0);
     }
 }

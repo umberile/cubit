@@ -130,7 +130,7 @@ impl Changes {
             since.get_or_insert_with(Instant::now);
         }
         if !flying && player.body.stance == Stance::Ground {
-            // As in the engraved city, where the next start is, whatever style this is.
+            // As in the style the game starts in, whatever style this is.
             let feet = player.body.feet;
             self.now.feet = Some(feet - DVec3::Y * ground(player.solids.style, feet));
             self.now.look = [camera.yaw, camera.pitch].map(f32::to_degrees);
@@ -249,8 +249,8 @@ impl Changes {
         let Some((name, rest)) = self.target.and_then(|id| describe(id.kind()?, self.edits.get(id))) else {
             let why = match style {
                 _ if flying => "You have no hands out here. V takes you back to them.",
-                Style::Engraving | Style::Refined => "Nothing within reach can be changed.",
-                _ => "Only the engraved city can be changed.",
+                style if style.is_whole() => "Nothing within reach can be changed.",
+                _ => "Nothing can be changed in this style.",
             };
             sheet(page, 265.0, low, 44.0);
             return page.text([middle, low - 14.0 * u], why, Face::Italic, 25.0 * u, Align::Middle, INK);
@@ -318,7 +318,7 @@ mod tests {
     /// `aside` is metres from the middle of the crossing street.
     fn standing(aside: f64, across: f64, edits: Arc<Edits>) -> (Player, Camera) {
         let camera = Camera::looking([CROSSING + aside / 185.0, 1.8, across], [0.0, 0.0]);
-        let mut player = Player::at(&camera, Style::Refined, edits);
+        let mut player = Player::at(&camera, Style::PLAYED, edits);
         for _ in 0..40 {
             player.step(&Wish::default(), DT);
         }
@@ -497,14 +497,14 @@ mod tests {
     fn changes_survive_other_styles() {
         let sealed = edits(&[(house(2), Change::Sealed)]);
         let (mut p, _) = standing(0.0, 265.0, sealed.clone());
-        for style in [Style::Basilica, Style::Engraving, Style::Lattice, Style::Refined] {
+        for style in [Style::Basilica, Style::Engraving, Style::Lattice, Style::PLAYED] {
             p.solids = crate::solid::Solids::new(style, sealed.clone());
             p.body = Body::standing(at(0.0, 0.2, 265.0));
             for _ in 0..400 {
                 p.step(&Wish { walk: Vec3::Z, run: true, ..Wish::default() }, DT);
             }
             let stopped = p.body.feet.z < 292.0;
-            assert_eq!(stopped, matches!(style, Style::Engraving | Style::Refined), "{style:?} {}", p.body.feet.z);
+            assert_eq!(stopped, style.is_whole(), "{style:?} {}", p.body.feet.z);
         }
     }
 
@@ -534,7 +534,7 @@ mod tests {
         assert_eq!((c.edits.get(bridge()), c.edits.get(house(2))), (Some(Change::Lowered), Some(Change::Sealed)));
         assert!(c.notice.is_none());
         let mut camera = Camera::at_view(0);
-        let mut q = Player::at(&camera, Style::Refined, c.edits.clone());
+        let mut q = Player::at(&camera, Style::PLAYED, c.edits.clone());
         c.resume(&mut q, &mut camera, true);
         assert!(q.body.feet.distance(p.body.feet) < 0.1, "{} instead of {}", q.body.feet, p.body.feet);
         assert!(camera.forward().dot((at(0.0, 5.0, 292.5) - p.eye()).as_vec3().normalize()) > 0.999);
@@ -546,7 +546,7 @@ mod tests {
         assert!(q.body.feet.z < 30.0 && q.body.feet.y > -1.0, "{}", q.body.feet);
 
         // Asked to start elsewhere, the city is the same but you are where you wanted to be.
-        let mut q = Player::at(&Camera::at_view(0), Style::Refined, c.edits.clone());
+        let mut q = Player::at(&Camera::at_view(0), Style::PLAYED, c.edits.clone());
         c.resume(&mut q, &mut camera, false);
         assert!(q.body.feet.distance(Camera::at_view(0).position) < 2.0);
 
@@ -584,7 +584,7 @@ mod tests {
             c.now.feet = Some(feet);
             c.edits = edits(state);
             let mut camera = Camera::at_view(0);
-            let mut p = Player::at(&camera, Style::Refined, c.edits.clone());
+            let mut p = Player::at(&camera, Style::PLAYED, c.edits.clone());
             c.resume(&mut p, &mut camera, true);
             p.body.feet.distance(feet) < 0.2
         };
@@ -610,7 +610,7 @@ mod tests {
         let cage = Stop { side: 1, level: -3, hall: 5, g: 176 };
         let mut c = Changes::open(Some(&f));
         let mut camera = Camera::at_view(0);
-        let mut p = Player::at(&camera, Style::Refined, c.edits.clone());
+        let mut p = Player::at(&camera, Style::PLAYED, c.edits.clone());
         assert_eq!(p.home, None);
         p.home = Some(cage);
         c.follow(&p, &camera, false);
@@ -619,13 +619,13 @@ mod tests {
         c.keep(&p);
         drop(c);
         let mut c = Changes::open(Some(&f));
-        let mut p = Player::at(&camera, Style::Refined, c.edits.clone());
+        let mut p = Player::at(&camera, Style::PLAYED, c.edits.clone());
         c.resume(&mut p, &mut camera, true);
         assert_eq!((p.home, stop_near(p.body.feet)), (Some(cage), Some(cage)));
         assert!(camera.position.distance(p.eye()) < 1e-6);
         // Whoever asked for another place gets it, and still knows the cage.
         let mut camera = Camera::at_view(0);
-        let mut p = Player::at(&camera, Style::Refined, c.edits.clone());
+        let mut p = Player::at(&camera, Style::PLAYED, c.edits.clone());
         c.resume(&mut p, &mut camera, false);
         assert_eq!((p.home, camera.position), (Some(cage), Camera::at_view(0).position));
         // To begin again is to forget it.
@@ -637,7 +637,7 @@ mod tests {
     fn nobody_reads_through_the_menu_or_aims_in_the_dark() {
         let mut c = Changes::open(None);
         let camera = Camera::at_view(0);
-        let mut p = Player::at(&camera, Style::Refined, c.edits.clone());
+        let mut p = Player::at(&camera, Style::PLAYED, c.edits.clone());
         (c.covered, c.aiming) = (true, true);
         c.say("Something.");
         c.follow(&p, &camera, false);
@@ -669,7 +669,7 @@ mod tests {
                 let mut c = Changes::open(None);
                 c.follow(&p, &camera, false);
                 let mut camera = Camera::at_view(0);
-                let mut q = Player::at(&camera, Style::Refined, Arc::default());
+                let mut q = Player::at(&camera, Style::PLAYED, Arc::default());
                 c.resume(&mut q, &mut camera, true);
                 let off = q.body.feet - begins;
                 assert!(c.notice.is_none() && off.with_y(0.0).length() < 1.0, "{style:?}: {begins} became {}", q.body.feet);
@@ -690,7 +690,7 @@ mod tests {
                 p.step(&Wish::default(), DT);
             }
             assert_eq!(p.body.stance, Stance::Ground);
-            p.restyle(Style::Refined);
+            p.restyle(Style::PLAYED);
             assert!(p.solids.has_room(&Body::standing(p.body.feet + DVec3::Y * 0.005).capsule()), "{aside}: stuck at {}", p.body.feet);
             assert!(p.body.feet.distance(at(aside, 0.0, 292.5)) < 20.0, "{aside}: sent to {}", p.body.feet);
         }
@@ -702,7 +702,7 @@ mod tests {
         let (file, aside) = (f.join("city.txt"), f.join("aside"));
         let mut c = Changes::open(Some(&f));
         let camera = Camera::at_view(0);
-        let p = Player::at(&camera, Style::Refined, c.edits.clone());
+        let p = Player::at(&camera, Style::PLAYED, c.edits.clone());
         // A folder in its place can be neither read nor replaced, like a file somebody else has open.
         std::fs::create_dir(&file).unwrap();
         c.keep(&p);
@@ -734,7 +734,7 @@ mod tests {
         c.greet();
         assert!(c.notice.is_some());
         let camera = Camera::at_view(0);
-        c.keep(&Player::at(&camera, Style::Refined, c.edits.clone()));
+        c.keep(&Player::at(&camera, Style::PLAYED, c.edits.clone()));
         drop(c);
         let mut c = Changes::open(Some(&f));
         c.greet();
@@ -747,7 +747,7 @@ mod tests {
         let cage = Stop { side: 2, level: -5, hall: 4, g: 176 };
         let others = [Style::Basilica, Style::Monolith, Style::Lattice, Style::Ossuary];
         std::thread::scope(|s| {
-            for (old, new) in others.into_iter().flat_map(|o| [(o, Style::Refined), (Style::Refined, o)]) {
+            for (old, new) in others.into_iter().flat_map(|o| [(o, Style::PLAYED), (Style::PLAYED, o)]) {
                 s.spawn(move || {
                     let crossing = [0.0, 77.0, 160.0, 238.0].map(|z| at(2.0, 0.2, z));
                     let deep = [(0.0, 0.0), (-31.0, 9.0), (17.0, -38.0)].map(|(x, z)| cage.landing(old).unwrap() + DVec3::new(x, 0.3, z));
@@ -781,7 +781,7 @@ mod tests {
         assert!(p.restyle(Style::Engraving) && p.body.stance == Stance::Air && p.body.feet.y > 21.0);
         // Climbing on nothing at all, far from any ground.
         p.body.stance = Stance::Climbing;
-        assert!(!p.restyle(Style::Refined), "woken up elsewhere");
+        assert!(!p.restyle(Style::PLAYED), "woken up elsewhere");
         for _ in 0..600 {
             assert_eq!(p.step(&Wish::default(), DT), None);
         }

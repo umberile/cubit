@@ -46,7 +46,7 @@ fn wedge(m: &mut Meshes) {
     }
 }
 
-fn sphere(m: &mut Meshes, around: usize, rows: usize) {
+pub fn sphere(m: &mut Meshes, around: usize, rows: usize) {
     use std::f32::consts::{PI, TAU};
     let at = |i: usize, j: usize| {
         let (s, c) = (i as f32 / around as f32 * TAU).sin_cos();

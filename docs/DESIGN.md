@@ -64,7 +64,7 @@ The city is too large to cross on foot: at a run, from a gate to the centre take
 ### Three layers · Proposed
 
 - **The Upper City.** White stone, gold and stillness. There is no sun and no night: light comes from the centre of the city, so the way inward is always brighter and the way out is always darker. That makes the light itself a compass.
-- **The Street.** Pure gold, like transparent glass. It is a floor for those who belong and a lid for everyone else. It is drawn as bare parchment with gold only in its rims, so that gold stays rare.
+- **The Street.** Pure gold, like transparent glass. It is a floor for those who belong and a lid for everyone else. It is drawn as bare pale stone with gold only in its rims, so that gold stays rare.
 - **The Foundations.** Everything below the street that is no longer worth powering. Red jasper, rot, dead mains and cables. This is where you can live, because nothing here is watching closely.
 
 ### The twelve foundations as deep biomes · Proposed
@@ -141,7 +141,7 @@ The main mind of the city is a figure like Michael. You meet it rarely. It is te
 
 - **It has no routine.** It does not patrol, and it cannot be farmed or fought. It comes for reasons that belong to the whole city: a district lost, the reserve touched, a gate threatened, or you at a turning point.
 - **Every appearance changes the city for good.** A district sealed, a foundation relit, a hall unmade. The change is saved like any other, and other players will have different ones.
-- **It may break the rules of the picture.** It alone can flood a whole district with gold, or wipe the ink off the page. You know what has arrived before you see it.
+- **It may break the rules of the picture.** It alone can flood a whole district with gold, or take every shadow out of it. You know what has arrived before you see it.
 - **It does not hate you.** Like the other angels it is sincere, which is what makes it frightening.
 - A handful of appearances in a whole playthrough, each built by hand.
 
@@ -175,16 +175,24 @@ There is a slower alternative. You can treat yourself with scavenged things, whi
 
 ### Art direction · Decided
 
-The game is an antique engraving you can walk into. The style is **Refined Engraving**: every tone is made of ink lines on parchment, and the rules below decide where the lines go.
+The style is **Tenebrae**, after the service that puts out its candles one by one. It is a mix of two earlier ones: the scale, the silence and the single hard light of Monolith, and the arches and gold of Basilica.
 
-- **Paths are open.** Floors, bridges and stair treads get one set of lines, far apart, and never turn black.
-- **Shadow on a path is soft.** It is a single set of strokes that runs the way the light falls. It gives the floor depth without crosshatching.
-- **Monuments and shadows stay dense.** Giants, wings, statues and arches keep both sets of lines. So does the underlayer, which should feel oppressive.
-- **Distance is simple.** Far walls lose their joints, their second set of lines and then their small creases, and their ink thins to brown.
-- **Lines fit the screen.** Their spacing follows its height, and is never finer than 5 pixels.
-- **Turning fast** lets part of the ink spread between the lines, so that they flicker less. They never disappear.
+Before this the game looked like an antique engraving, in the style Refined Engraving. It was beautiful in a picture and hard on the eyes after a while of playing: every surface was lines, so nowhere on the screen was quiet. That is the lesson to keep.
 
-*Still to do:* bold outlines for what you can use or should fear. Nothing in the city is usable yet.
+- **The eye gets somewhere to rest.** Most of every picture is plain stone or plain dark. Detail is where something matters: a figure, a door, a machine.
+- **One thing at a time.** Each bay of wall is three cells of arch and one of bare mass, at three sizes one above the other.
+- **One light.** It falls from above and far away. You arrive in shade and walk towards brightness, and masses under the vault throw bands of shadow across the street.
+- **No glare.** Sunlit stone stays below white, so that a bright hall can be looked at for an hour.
+- **Below is dark, and readable.** The lamp matters there, but shapes can be told apart without it.
+- **Figures are the only ornament.** They are cut from one block with their wings.
+
+*Still to do:* a way to mark what you can use or should fear, without lines.
+
+### The orbs · Built, meaning proposed
+
+Spheres hang in the halls, held by nothing. One is behind every gate, they are rare after that, and one was left outside, where it fills the gate for anyone who looks back.
+
+*Proposed:* they are what the city has left. Each holds a share of the reserve, and the line of light around it is that share. When power is spent for good, an orb goes dark. So the one number the game is about can be seen from the street, with no meter.
 
 ### The palette · Decided
 
@@ -192,31 +200,31 @@ Four colors, and each one means something. Nothing is colored because it looks n
 
 | | Means | Where it is |
 |---|---|---|
-| **Parchment** | Creation, purity and physical existence | Everything that is. The more perfect a place, the barer the sheet |
-| **Black ink** | Structure, shadow and the unknowable | Lines, darkness, and the void outside the gate |
-| **Gold** | Divine authority, salvation and angelic intervention | Halos, the ring over the gate, the wheels in the vault, the rim of the wheel in the street |
-| **Crimson** | Machinery, expenditure and mortality | The jasper below. *Proposed:* a dead machine is black, and one that is being paid for shows crimson |
+| **Pale stone** | Creation, purity and physical existence | Everything that is. The more perfect a place, the barer the stone |
+| **Black** | Shadow and the unknowable | Darkness, open wounds, and the void outside the gate |
+| **Gold** | Divine authority, salvation and angelic intervention | Halos, the ring over the gate, a line on every third arch, the line around an orb |
+| **Crimson** | Machinery, expenditure and mortality | The jasper and the mains below. *Proposed:* a dead machine is black, and one that is being paid for shows crimson |
 
 What follows from it:
 
 - Gold never marks loot, goals or buttons, and crimson is never decoration. Menus and signs obey the same table.
 - No other color enters the city without a reason as strong as these four. The gemstone foundations will each need an answer to this.
-- Gold glows, slightly: the paper and ink beside it turn warm. Nothing else on the page gives light, and distance takes the glow away.
+- Gold on your hands is a little brighter than the light on it, and so is the line around an orb.
 - Gold stays rare. If a place has a lot of it, something has happened there.
 
 ### Golden seams · Proposed
 
-When an angel mends you, the wound closes as a fine seam of gold. A black-ink scar you already had can turn to gold too. Every repair adds more, so you read your likeness on your own hands, and the city's offer of salvation needs no dialogue and no meter.
+When an angel mends you, the wound closes as a fine seam of gold. A black scar you already had can turn to gold too. Every repair adds more, so you read your likeness on your own hands, and the city's offer of salvation needs no dialogue and no meter.
 
-- Wounds you treat yourself stay black ink. They are ugly, and they are yours.
+- Wounds you treat yourself stay black. They are ugly, and they are yours.
 - Crimson is what you bleed. At the step where you lose the color red, you can no longer see that you are mortal.
-- At 12 there is no ink left on you, only parchment and gold.
+- At 12 there is no black left on you, only gold.
 - **You can try it.** `G` mends you and `H` holds up your hands. There are six wounds, and the gold runs along each one from end to end.
 - The seams must be beautiful. If they look like a disease, nobody will be tempted.
 
 ### The style lab
 
-Six styles were built to choose from, and stay on keys 1 to 6 for comparison. They share the floor plan and the viewpoints. [STYLES.md](STYLES.md) explains how one is built.
+Six styles came first, and stay on keys 1 to 6 for comparison. Tenebrae is on 7. They share the floor plan and the viewpoints. [STYLES.md](STYLES.md) explains how one is built.
 
 ![Six styles seen from the same places](images/styles.jpg)
 
@@ -228,6 +236,7 @@ Six styles were built to choose from, and stay on keys 1 to 6 for comparison. Th
 | **Lattice** | Faceted crystal, everything built from prisms. Each region has its own foundation gem | Translucent, refracting, lit from within | The structure is the lamp |
 | **Ossuary** | Grown and not built: ribs, sockets, stretched skin, no straight lines | Pearl, wax, bone, wet jasper | Dim, close, light passing through thin walls |
 | **Refined Engraving** | Engraving's | Ink lines on parchment, open on paths and far away, with gold for what is sacred | Engraving's |
+| **Tenebrae** | Sheer walls with great round arches, carved figures, orbs, Engraving's prison below | Pale stone, black, a little gold and crimson | One hard light, long shade, warm haze far away |
 
 The original Engraving tired the eye over hours and flickered in motion. A first answer moved the tones from lines to ink wash. It was calm, and no longer an engraving, so it was dropped.
 
@@ -316,7 +325,7 @@ The city has no sun. Its light falls from the centre, as one distant light with 
 
 ### Menu and writing
 
-The menu is a printed sheet laid over the city: the same paper and ink, set in the Fell types of the 17th century, with sliders shaded like engraving. Where you are is printed the other way around, so gold and crimson keep their meanings. The city stays visible beside it, because the best way to judge brightness is to look at it. `page.rs` in `crates/render` draws writing, boxes and tones, and is meant for all later writing too.
+The menu is a printed sheet laid over the city: paper and ink, set in the Fell types of the 17th century, with sliders shaded like engraving. Where you are is printed the other way around, so gold and crimson keep their meanings. The city stays visible beside it, because the best way to judge brightness is to look at it. `page.rs` in `crates/render` draws writing, boxes and tones, and is meant for all later writing too.
 
 A resolution below 100% draws the whole picture smaller and stretches it. Writing is laid over it afterwards and stays sharp.
 

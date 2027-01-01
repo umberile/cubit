@@ -12,7 +12,9 @@ plan, so they can be compared from the same spot, and swapped while you stand in
 | `crates/render/shaders/<name>/glass.frag` | Optional: see-through materials |
 
 A style can build on another. Refined Engraving uses Engraving's pieces, meshes and shaders, with
-`REFINED` defined where they part ways.
+`REFINED` defined where they part ways. Tenebrae uses its figures, streets and everything that can be
+changed, and has walls, materials and light of its own. It is `Style::PLAYED`: the game starts in it, and
+the tests about walking and changing things use it.
 
 ## The plan
 
@@ -46,7 +48,7 @@ Large walls should be `Shape::BLOCK`. Only those hide what is behind them when h
 must never have holes cut into it by its shader. Everything see-through is glass.
 
 What can be changed is marked with `Frame::part`, and `build_cell` gets the changes. So far only the
-engraved styles have such parts (`styles/engraving/works.rs`). The others keep changes but do not show them.
+engraved styles and Tenebrae have such parts (`styles/engraving/works.rs`). The others keep changes but do not show them.
 
 Every style has the cages people travel with: call `cage::build` with a `Kit` that names your iron,
 timber and stone. Its place must stay free, and `stops::stop_in` says where that is. If your ground is

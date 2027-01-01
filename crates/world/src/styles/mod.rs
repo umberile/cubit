@@ -23,16 +23,23 @@ pub enum Style {
     Ossuary,
     /// The same city as `Engraving`, with its lines placed so that it can be played in for hours.
     Refined,
+    /// Sheer stone under round arches: what was best in `Monolith` and `Basilica`, around the same
+    /// street, bridges and figures as in `Engraving`.
+    Tenebrae,
 }
 
 impl Style {
-    pub const ALL: [Style; 6] = [
+    /// The one the game is played in. The others are kept to look at.
+    pub const PLAYED: Style = Style::Tenebrae;
+
+    pub const ALL: [Style; 7] = [
         Style::Basilica,
         Style::Monolith,
         Style::Engraving,
         Style::Lattice,
         Style::Ossuary,
         Style::Refined,
+        Style::Tenebrae,
     ];
 
     pub fn name(self) -> &'static str {
@@ -43,21 +50,27 @@ impl Style {
             Style::Lattice => "Lattice",
             Style::Ossuary => "Ossuary",
             Style::Refined => "Refined Engraving",
+            Style::Tenebrae => "Tenebrae",
         }
     }
 
+    /// Whether players can change things here, and whether it has a front towards the open centre.
+    pub fn is_whole(self) -> bool {
+        matches!(self, Style::Engraving | Style::Refined | Style::Tenebrae)
+    }
+
     /// Emits every piece of one tier that belongs to `cell`. `base` is the cell's minimum corner
-    /// relative to the chunk's origin. Only the engraved city has parts that can be changed.
+    /// relative to the chunk's origin. Not every style has parts that can be changed.
     pub fn build_cell(self, cell: IVec3, tier: u8, base: Vec3, edits: &Edits, out: &mut Vec<Piece>) {
         let Some(spot) = city::spot(cell) else { return };
-        // Only the engraved city has a front towards the open centre.
-        if spot.part == city::Part::Heart && !matches!(self, Style::Engraving | Style::Refined) {
+        if spot.part == city::Part::Heart && !self.is_whole() {
             return;
         }
         match self {
             Style::Basilica => basilica::build_cell(&spot, tier, base, out),
             Style::Monolith => monolith::build_cell(&spot, tier, base, out),
             Style::Engraving | Style::Refined => engraving::build_cell(&spot, tier, base, edits, out),
+            Style::Tenebrae => engraving::tenebrae::build_cell(&spot, tier, base, edits, out),
             Style::Lattice => lattice::build_cell(&spot, tier, base, out),
             Style::Ossuary => ossuary::build_cell(&spot, tier, base, out),
         }

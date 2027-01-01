@@ -27,7 +27,7 @@ cubit
 
   cubit                      open the window
   cubit --style NAME         start in: basilica, monolith, engraving, lattice, ossuary,
-                             refined
+                             refined, tenebrae
   cubit --view NAME          start at: arrival, gate, nave, below, outside
   cubit --at I,H,A,Y,P       start anywhere: stadia inside the gate, metres above the street,
                              metres across it, and the direction in degrees: left, up
@@ -63,7 +63,7 @@ fn main() {
 fn run() -> Result<(), String> {
     let mut camera = camera::Camera::at_view(0);
     let mut turning = 0.0f32;
-    let mut style = Style::Refined;
+    let mut style = Style::PLAYED;
     let mut shot = None;
     let mut size = None;
     let mut lamp = true;

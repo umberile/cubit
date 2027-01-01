@@ -4,13 +4,13 @@ A first-person game inside the last city: a cube 2,220 km on a side, still perfe
 
 It runs on its own engine, written in Rust and Vulkan for this game alone.
 
-![Six styles seen from the same places](docs/images/styles.jpg)
+![The street with an orb hanging over it, the gate with the dark outside, the prison under the street, and the orb that was left outside](docs/images/city.jpg)
 
-**Status: very early.** You can go anywhere in the city, by foot, by falling, or asleep in an iron cage. You can break statues, let down drawbridges and wall up gatehouses, and find all of it as you left it when you come back. The game will look like an antique engraving: ink on parchment, with gold and crimson where they mean something. That is style 6, and it starts there. The five other styles it was chosen from are on keys 1 to 5. There is no reason to do any of it yet.
+**Status: very early.** You can go anywhere in the city, by foot, by falling, or asleep in an iron cage. You can break statues, let down drawbridges and wall up gatehouses, and find all of it as you left it when you come back. The city is bare stone in one hard light, with arch behind arch, and gold and crimson only where they mean something. That is style 7, and the game starts there. The styles that came before it are on keys 1 to 6. There is no reason to do any of it yet.
 
 ![The same drawbridge twice: drawn up at the edge of the street, and let down, with a walled-up gatehouse behind it](docs/images/changes.jpg)
 
-![Two engraved hands held up in the street of the city. One wound is half black ink and half gold](docs/images/hands.jpg)
+![Two hands held up in the street of the city. Some of their wounds are black and stitched, others have been closed with gold](docs/images/hands.jpg)
 
 - [Design](docs/DESIGN.md): what the game is, and why the engine is built the way it is
 - [Styles](docs/STYLES.md): how a style is put together
@@ -46,13 +46,13 @@ The first build takes a few minutes.
 | Hold the right mouse button | Aim. If what you aim at can be changed, it says how: B breaks, C walls up, R lets down, T rebuilds |
 | M | Sound on / off. It is also silent while another window is in front |
 | V | Leave your body and fly, or come back to it. In flight, Space and Ctrl go up and down, Shift is ten times faster and the mouse wheel changes the speed |
-| 1 to 6 | Style: Basilica, Monolith, Engraving, Lattice, Ossuary, Refined Engraving |
+| 1 to 7 | Style: Basilica, Monolith, Engraving, Lattice, Ossuary, Refined Engraving, Tenebrae |
 | F1 to F5 | Jump to a view: arrival, gate, nave, below, outside. All but the first are in mid-air, so you fly there |
 | F11 | Full screen |
 | F10 | Leave out what is hidden behind walls. The picture stays the same. It is off until we know that it makes things faster |
 | F12 | Measure how fast it runs, for about two minutes |
 
-A fall of more than about seven meters breaks you. You wake up where you landed, with one more black scar. Hands are drawn only in style 6.
+A fall of more than about seven meters breaks you. You wake up where you landed, with one more black scar. Hands are drawn only in styles 6 and 7.
 
 If you fall out of the city, you wake at the last cage you used.
 

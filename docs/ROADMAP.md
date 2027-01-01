@@ -15,19 +15,19 @@ A window, a free camera and one slice of the city.
 
 ## M1: Style lab · done
 
-One scene and six 3D styles you can switch between while standing in it: Basilica, Monolith, Engraving, Lattice, Ossuary, and Refined Engraving, which is made to be played in. See [the design doc](DESIGN.md#art-direction--decided).
+One scene and seven 3D styles you can switch between while standing in it: Basilica, Monolith, Engraving, Lattice, Ossuary, Refined Engraving, and Tenebrae, which is the one the game is played in. See [the design doc](DESIGN.md#art-direction--decided).
 
 - [x] A style can replace shapes, materials, light and air
 - [x] Shadows from a distant light, and glass that bends what is behind it
-- [x] Six styles, the same viewpoints, switching in place
+- [x] Seven styles, the same viewpoints, switching in place
 - [x] Frame rate and GPU time in the title bar
-- [x] A direction: **Refined Engraving**, and a palette of four colors that each mean something
+- [x] A direction: **Tenebrae**, after Refined Engraving turned out to tire the eyes, and a palette of four colors that each mean something
 - [ ] Measured on a real graphics card
 
 ## M2: A body
 
 - ~~Walking, falling, climbing and colliding, at any distance from the origin~~ Done
-- ~~Hands you can see, drawn in the same ink, with one scar that can turn to gold~~ Done
+- ~~Hands you can see, in the same light as the city, with scars that can turn to gold~~ Done
 - ~~A log with measurements that players can send~~ Done
 - Measured on real graphics cards, and made fast enough on the slowest one we support
 - ~~The lamp casts shadows~~ Done
@@ -51,6 +51,7 @@ One scene and six 3D styles you can switch between while standing in it: Basilic
 
 - Districts with power, disorder and a shared reserve that only falls
 - Light, material and sound all follow a district's state
+- An orb goes dark when its share of the reserve is spent
 - You add disorder just by being there
 - Far districts simulated in groups
 - Sounds for the cage, and for what you change
