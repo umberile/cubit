@@ -1,8 +1,8 @@
-//! Keeps the city around the camera loaded, generating it on worker threads.
+//! Keeps one style of the city around the camera loaded, generating it on worker threads.
 
 use cubit_render::Renderer;
 use cubit_world::measure::cell_at;
-use cubit_world::{generate, stream::KEEP, wanted, ChunkGeometry, ChunkId, TIERS};
+use cubit_world::{generate, stream::KEEP, wanted, ChunkGeometry, ChunkId, Style, TIERS};
 use glam::{DVec3, IVec3};
 use std::collections::HashSet;
 use std::sync::{mpsc, Arc, Condvar, Mutex};
@@ -16,6 +16,7 @@ struct Queue {
 }
 
 pub struct Streamer {
+    pub style: Style,
     shared: Arc<(Mutex<Queue>, Condvar)>,
     results: mpsc::Receiver<(ChunkId, ChunkGeometry)>,
     workers: Vec<JoinHandle<()>>,
@@ -26,7 +27,7 @@ pub struct Streamer {
 }
 
 impl Streamer {
-    pub fn new() -> Self {
+    pub fn new(style: Style) -> Self {
         let shared = Arc::new((Mutex::new(Queue::default()), Condvar::new()));
         let (send, results) = mpsc::channel();
         // Leave a core for the frame loop.
@@ -49,14 +50,14 @@ impl Streamer {
                                 }
                             }
                         };
-                        if send.send((id, generate(id))).is_err() {
+                        if send.send((id, generate(style, id))).is_err() {
                             return;
                         }
                     }
                 })
             })
             .collect();
-        Streamer { shared, results, workers, centre: None, loaded: HashSet::new(), pending: HashSet::new() }
+        Streamer { style, shared, results, workers, centre: None, loaded: HashSet::new(), pending: HashSet::new() }
     }
 
     pub fn update(&mut self, camera: DVec3, renderer: &mut Renderer) {
@@ -64,10 +65,11 @@ impl Streamer {
         if self.centre != Some(cell) {
             self.centre = Some(cell);
             let far = |id: &ChunkId| id.distance(camera) > TIERS[id.tier as usize].radius * KEEP;
+            let style = self.style;
             self.loaded.retain(|id| {
                 let gone = far(id);
                 if gone {
-                    renderer.remove_chunk(*id);
+                    renderer.remove_chunk(style, *id);
                 }
                 !gone
             });
@@ -90,7 +92,7 @@ impl Streamer {
             self.pending.remove(&id);
             // It may have been outrun while it was being generated.
             if id.distance(camera) <= TIERS[id.tier as usize].radius * KEEP {
-                renderer.add_chunk(id, &geometry);
+                renderer.add_chunk(self.style, id, &geometry);
                 self.loaded.insert(id);
             }
         }

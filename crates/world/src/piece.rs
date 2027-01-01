@@ -2,39 +2,24 @@
 
 use glam::{Mat3, Quat, Vec3};
 
-/// Shapes fill the box from -1 to +1 and are stretched to a piece's half-size.
+/// Which mesh a piece uses. Shapes fill the box from -1 to +1 and are stretched to a piece's
+/// half-size. The first four are shared; each style can define its own in the remaining slots,
+/// from `Shape::OWN`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-#[repr(u8)]
-pub enum Shape {
-    /// A box with a real, constant-width bevel.
-    Block,
-    /// A cylinder along Y.
-    Column,
-    /// The upper half of a ring in the XY plane, springing from y = -1.
-    Arch,
-    /// A hexagonal prism along Y with a pointed top.
-    Crystal,
-}
+pub struct Shape(pub u8);
 
 impl Shape {
-    pub const COUNT: usize = 4;
-}
-
-/// Must match the constants in `crates/render/shaders/scene.frag`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub enum Material {
-    Alabaster = 0,
-    Gold = 1,
-    /// Light with no lamp behind it.
-    Glory = 2,
-    Jasper = 3,
-    Iron = 4,
-    Cable = 5,
-    Ember = 6,
-    Gem = 7,
-    StreetGlass = 8,
-    Pearl = 9,
+    /// A box with a real, constant-width bevel.
+    pub const BLOCK: Shape = Shape(0);
+    /// A cylinder along Y.
+    pub const COLUMN: Shape = Shape(1);
+    /// The upper half of a ring in the XY plane, springing from y = -1.
+    pub const ARCH: Shape = Shape(2);
+    /// A hexagonal prism along Y with a pointed top.
+    pub const CRYSTAL: Shape = Shape(3);
+    /// The first slot a style may fill with a shape of its own.
+    pub const OWN: u8 = 4;
+    pub const COUNT: usize = 16;
 }
 
 /// One placed shape, relative to its chunk's origin.
@@ -44,7 +29,8 @@ pub struct Piece {
     pub half: Vec3,
     pub rot: Quat,
     pub shape: Shape,
-    pub material: Material,
+    /// Meaning is up to the style's surface shader.
+    pub material: u8,
     pub seed: u16,
 }
 

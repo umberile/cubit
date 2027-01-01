@@ -14,40 +14,61 @@ pub struct Vertex {
     pub normal: [f32; 3],
 }
 
+/// One style's shapes: an index range for every slot.
+#[derive(Clone, Default)]
+pub struct ShapeSet {
+    pub near: [Range<u32>; Shape::COUNT],
+    /// Used at a distance, where detail would be wasted. The same as `near` unless set.
+    pub far: [Range<u32>; Shape::COUNT],
+}
+
+impl ShapeSet {
+    /// Fills a slot. Keep the shape inside -1..1 on every axis, or it will be culled wrongly.
+    pub fn define(&mut self, m: &mut Meshes, shape: Shape, build: impl FnOnce(&mut Meshes)) {
+        let range = m.record(build);
+        self.near[shape.0 as usize] = range.clone();
+        self.far[shape.0 as usize] = range;
+    }
+
+    /// Gives a slot a cheaper version for the distance.
+    pub fn define_far(&mut self, m: &mut Meshes, shape: Shape, build: impl FnOnce(&mut Meshes)) {
+        self.far[shape.0 as usize] = m.record(build);
+    }
+}
+
 #[derive(Default)]
 pub struct Meshes {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
-    /// Index range of each `Shape`.
-    pub shapes: [Range<u32>; Shape::COUNT],
-    /// `Shape::Block` without its bevel, for blocks too far away to show one.
-    pub plain_block: Range<u32>,
 }
 
 impl Meshes {
-    pub fn build() -> Self {
-        let mut m = Meshes::default();
-        m.shapes[Shape::Block as usize] = m.record(block);
-        m.shapes[Shape::Column as usize] = m.record(column);
-        m.shapes[Shape::Arch as usize] = m.record(arch);
-        m.shapes[Shape::Crystal as usize] = m.record(crystal);
-        m.plain_block = m.record(plain_block);
-        m
+    /// The shapes every style starts with.
+    pub fn common(&mut self) -> ShapeSet {
+        let mut set = ShapeSet::default();
+        set.define(self, Shape::BLOCK, block);
+        set.define_far(self, Shape::BLOCK, plain_block);
+        set.define(self, Shape::COLUMN, column);
+        set.define(self, Shape::ARCH, arch);
+        set.define(self, Shape::CRYSTAL, crystal);
+        set
     }
 
-    fn record(&mut self, f: fn(&mut Meshes)) -> Range<u32> {
+    fn record(&mut self, build: impl FnOnce(&mut Meshes)) -> Range<u32> {
         let start = self.indices.len() as u32;
-        f(self);
+        build(self);
         start..self.indices.len() as u32
     }
 
-    fn vertex(&mut self, pos: Vec3, inset: Vec3, normal: Vec3) -> u32 {
+    /// `inset` marks the axes along which the vertex is pulled in by the bevel; zero for none.
+    /// `normal` is in the shape's own space, before it is stretched.
+    pub fn vertex(&mut self, pos: Vec3, inset: Vec3, normal: Vec3) -> u32 {
         self.vertices.push(Vertex { pos: pos.into(), inset: inset.into(), normal: normal.into() });
         self.vertices.len() as u32 - 1
     }
 
     /// Adds a triangle, wound so that it faces the way its vertices' normals do.
-    fn tri(&mut self, a: u32, b: u32, c: u32) {
+    pub fn tri(&mut self, a: u32, b: u32, c: u32) {
         // Give inset vertices a nominal bevel so that bevel triangles are not degenerate here.
         let p = |i: u32| {
             let v = self.vertices[i as usize];
@@ -58,13 +79,13 @@ impl Meshes {
         self.indices.extend(if facing >= 0.0 { [a, b, c] } else { [a, c, b] });
     }
 
-    fn quad(&mut self, a: u32, b: u32, c: u32, d: u32) {
+    pub fn quad(&mut self, a: u32, b: u32, c: u32, d: u32) {
         self.tri(a, b, c);
         self.tri(a, c, d);
     }
 
     /// A flat-shaded polygon.
-    fn flat(&mut self, points: &[Vec3], outward: Vec3) {
+    pub fn flat(&mut self, points: &[Vec3], outward: Vec3) {
         let n = (points[1] - points[0]).cross(points[2] - points[0]).normalize();
         let n = if n.dot(outward) < 0.0 { -n } else { n };
         let ids: Vec<u32> = points.iter().map(|&p| self.vertex(p, Vec3::ZERO, n)).collect();
@@ -205,18 +226,22 @@ fn crystal(m: &mut Meshes) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::styles::look;
+    use cubit_world::Style;
+
+    fn place(v: &Vertex) -> Vec3 {
+        Vec3::from(v.pos) - Vec3::from(v.pos).signum() * Vec3::from(v.inset) * 0.1
+    }
 
     /// Every edge of a closed surface is crossed once in each direction. This catches holes and
     /// inside-out faces, which back-face culling would turn into missing walls.
     #[test]
-    fn shapes_are_closed_and_face_outwards() {
-        let m = Meshes::build();
-        for (i, r) in m.shapes.iter().chain([&m.plain_block]).enumerate() {
-            let key = |i: u32| {
-                let v = m.vertices[i as usize];
-                let p = Vec3::from(v.pos) - Vec3::from(v.pos).signum() * Vec3::from(v.inset) * 0.1;
-                (p * 1000.0).round().as_ivec3()
-            };
+    fn common_shapes_are_closed_and_face_outwards() {
+        let mut m = Meshes::default();
+        let set = m.common();
+        let common = [Shape::BLOCK, Shape::COLUMN, Shape::ARCH, Shape::CRYSTAL].map(|s| s.0 as usize);
+        for (i, r) in common.iter().flat_map(|&s| [(s, &set.near[s]), (s, &set.far[s])]) {
+            let key = |i: u32| (place(&m.vertices[i as usize]) * 1000.0).round().as_ivec3();
             let mut edges = std::collections::HashMap::new();
             let mut volume = 0.0;
             for t in m.indices[r.start as usize..r.end as usize].chunks(3) {
@@ -227,11 +252,47 @@ mod tests {
                 }
             }
             assert!(volume > 0.0, "shape {i} is inside out");
-            if i == Shape::Crystal as usize {
+            if i == Shape::CRYSTAL.0 as usize {
                 continue; // Open at the foot, which is always buried.
             }
             for (&(a, b), n) in &edges {
                 assert_eq!(edges.get(&(b, a)), Some(n), "shape {i} has a hole at {a} {b}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_style_keeps_its_shapes_in_bounds_and_well_formed() {
+        for style in Style::ALL {
+            let mut m = Meshes::default();
+            let mut set = m.common();
+            (look(style).shapes)(&mut m, &mut set);
+            for (slot, r) in set.near.iter().chain(&set.far).enumerate() {
+                assert_eq!(r.len() % 3, 0);
+                for &i in &m.indices[r.start as usize..r.end as usize] {
+                    let v = &m.vertices[i as usize];
+                    let size = Vec3::from(v.pos).abs().max_element();
+                    assert!(size <= 1.001, "{style:?} slot {slot} reaches {size}");
+                    let n = Vec3::from(v.normal).length();
+                    assert!(n > 0.1 && n.is_finite(), "{style:?} slot {slot} has a bad normal");
+                }
+            }
+        }
+    }
+
+    /// The generator and the renderer are separate crates, so check that they agree.
+    #[test]
+    fn every_shape_a_style_places_has_a_mesh() {
+        use cubit_world::{generate, wanted, STADION};
+        let spawn = glam::DVec3::new(5994.0 * STADION, 2.0, 0.0);
+        for style in Style::ALL {
+            let mut m = Meshes::default();
+            let mut set = m.common();
+            (look(style).shapes)(&mut m, &mut set);
+            for id in wanted(spawn) {
+                for (slot, r) in generate(style, id).ranges.iter().enumerate() {
+                    assert!(r.is_empty() || !set.near[slot].is_empty(), "{style:?} has no mesh for slot {slot}");
+                }
             }
         }
     }

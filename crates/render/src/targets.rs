@@ -1,7 +1,9 @@
 //! Pipelines, and the images a frame passes through on its way to the screen.
 
 use crate::gpu::{vk_err, Fallible, Gpu, Image};
+use crate::styles::{look, spirv};
 use ash::{util::read_spv, vk};
+use cubit_world::Style;
 use std::io::Cursor;
 
 pub const HDR: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
@@ -12,27 +14,42 @@ pub const BLOOM: vk::Format = vk::Format::B10G11R11_UFLOAT_PACK32;
 pub const SAMPLES: vk::SampleCountFlags = vk::SampleCountFlags::TYPE_4;
 const BLOOM_LEVELS: u32 = 6;
 /// Images a screen pass can read.
-const BINDINGS: u32 = 4;
+/// Five pictures, then the shadow map with and without comparison.
+const BINDINGS: u32 = 7;
+/// Shadow map size and number of cascades. The count is also written in the shaders.
+pub const SHADOW_SIZE: u32 = 2048;
+pub const CASCADES: usize = 4;
 /// A pointer to the frame's data, then one `vec4`.
 pub const PUSH_SIZE: u32 = 24;
 pub const PUSH_STAGES: vk::ShaderStageFlags =
     vk::ShaderStageFlags::from_raw(vk::ShaderStageFlags::VERTEX.as_raw() | vk::ShaderStageFlags::FRAGMENT.as_raw());
 
-macro_rules! spirv {
-    ($name:literal) => {
-        include_bytes!(concat!(env!("OUT_DIR"), "/", $name, ".spv"))
-    };
+pub struct StylePipelines {
+    pub surface: vk::Pipeline,
+    pub glass: Option<vk::Pipeline>,
+    pub air: vk::Pipeline,
 }
 
 pub struct Pipelines {
     pub layout: vk::PipelineLayout,
     pub set_layout: vk::DescriptorSetLayout,
-    pub scene: vk::Pipeline,
+    /// In the order of `Style::ALL`.
+    pub styles: Vec<StylePipelines>,
+    pub shadow: vk::Pipeline,
     pub occlusion: vk::Pipeline,
     pub bloom_down: vk::Pipeline,
     pub bloom_up: vk::Pipeline,
-    pub composite: vk::Pipeline,
     pub sampler: vk::Sampler,
+    pub shadow_sampler: vk::Sampler,
+}
+
+/// What kind of drawing a pipeline does.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Scene,
+    Shadow,
+    Screen,
+    ScreenAdd,
 }
 
 impl Pipelines {
@@ -56,44 +73,60 @@ impl Pipelines {
             let layout = d
                 .create_pipeline_layout(
                     &vk::PipelineLayoutCreateInfo::default()
-                        .set_layouts(std::slice::from_ref(&set_layout))
+                        .set_layouts(&[set_layout])
                         .push_constant_ranges(std::slice::from_ref(&push)),
                     None,
                 )
                 .map_err(vk_err("pipeline layout"))?;
-            let sampler = d
-                .create_sampler(
-                    &vk::SamplerCreateInfo::default()
-                        .mag_filter(vk::Filter::LINEAR)
-                        .min_filter(vk::Filter::LINEAR)
-                        .address_mode_u(vk::SamplerAddressMode::CLAMP_TO_EDGE)
-                        .address_mode_v(vk::SamplerAddressMode::CLAMP_TO_EDGE)
-                        .address_mode_w(vk::SamplerAddressMode::CLAMP_TO_EDGE),
-                    None,
-                )
+            let clamp = vk::SamplerAddressMode::CLAMP_TO_EDGE;
+            let linear = vk::SamplerCreateInfo::default()
+                .mag_filter(vk::Filter::LINEAR)
+                .min_filter(vk::Filter::LINEAR)
+                .address_mode_u(clamp)
+                .address_mode_v(clamp)
+                .address_mode_w(clamp);
+            let sampler = d.create_sampler(&linear, None).map_err(vk_err("sampler"))?;
+            let shadow_sampler = d
+                .create_sampler(&linear.compare_enable(true).compare_op(vk::CompareOp::LESS_OR_EQUAL), None)
                 .map_err(vk_err("sampler"))?;
 
-            let screen = |frag: &[u8], format, add| pipeline(gpu, layout, spirv!("screen.vert"), frag, &[format], false, add);
+            let (scene, screen) = (spirv!("scene.vert"), spirv!("screen.vert"));
+            let build = |vert, frag, formats: &[vk::Format], kind| pipeline(gpu, layout, vert, frag, formats, kind);
+            let mut styles = Vec::new();
+            for style in Style::ALL {
+                let look = look(style);
+                styles.push(StylePipelines {
+                    surface: build(scene, Some(look.surface), &[HDR, NORMAL], Kind::Scene)?,
+                    glass: match look.glass {
+                        Some(g) => Some(build(scene, Some(g.shader), &[HDR, NORMAL], Kind::Scene)?),
+                        None => None,
+                    },
+                    air: build(screen, Some(look.air), &[output], Kind::Screen)?,
+                });
+            }
             Ok(Pipelines {
-                scene: pipeline(gpu, layout, spirv!("scene.vert"), spirv!("scene.frag"), &[HDR, NORMAL], true, false)?,
-                occlusion: screen(spirv!("occlusion.frag"), AO, false)?,
-                bloom_down: screen(spirv!("bloom_down.frag"), BLOOM, false)?,
-                bloom_up: screen(spirv!("bloom_up.frag"), BLOOM, true)?,
-                composite: screen(spirv!("composite.frag"), output, false)?,
+                styles,
+                shadow: build(scene, None, &[], Kind::Shadow)?,
+                occlusion: build(screen, Some(spirv!("occlusion.frag")), &[AO], Kind::Screen)?,
+                bloom_down: build(screen, Some(spirv!("bloom_down.frag")), &[BLOOM], Kind::Screen)?,
+                bloom_up: build(screen, Some(spirv!("bloom_up.frag")), &[BLOOM], Kind::ScreenAdd)?,
                 layout,
                 set_layout,
                 sampler,
+                shadow_sampler,
             })
         }
     }
 
     pub fn destroy(&self, gpu: &Gpu) {
+        let styled = self.styles.iter().flat_map(|s| [Some(s.surface), s.glass, Some(s.air)]).flatten();
         // SAFETY: the caller has waited for the GPU to go idle.
         unsafe {
-            for p in [self.scene, self.occlusion, self.bloom_down, self.bloom_up, self.composite] {
+            for p in styled.chain([self.shadow, self.occlusion, self.bloom_down, self.bloom_up]) {
                 gpu.device.destroy_pipeline(p, None);
             }
             gpu.device.destroy_sampler(self.sampler, None);
+            gpu.device.destroy_sampler(self.shadow_sampler, None);
             gpu.device.destroy_pipeline_layout(self.layout, None);
             gpu.device.destroy_descriptor_set_layout(self.set_layout, None);
         }
@@ -104,21 +137,26 @@ unsafe fn pipeline(
     gpu: &Gpu,
     layout: vk::PipelineLayout,
     vert: &[u8],
-    frag: &[u8],
+    frag: Option<&[u8]>,
     formats: &[vk::Format],
-    scene: bool,
-    add: bool,
+    kind: Kind,
 ) -> Fallible<vk::Pipeline> {
     let d = &gpu.device;
     let module = |bytes: &[u8]| {
         let words = read_spv(&mut Cursor::new(bytes)).map_err(|e| format!("shader: {e}"))?;
         d.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&words), None).map_err(vk_err("shader"))
     };
-    let (vs, fs) = (module(vert)?, module(frag)?);
-    let stages = [
-        vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::VERTEX).module(vs).name(c"main"),
-        vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::FRAGMENT).module(fs).name(c"main"),
-    ];
+    let scene = kind == Kind::Scene;
+    let shadow = kind == Kind::Shadow;
+    let mut stages = vec![(vk::ShaderStageFlags::VERTEX, module(vert)?)];
+    if let Some(frag) = frag {
+        stages.push((vk::ShaderStageFlags::FRAGMENT, module(frag)?));
+    }
+    let modules = stages.clone();
+    let stages: Vec<_> = stages
+        .into_iter()
+        .map(|(stage, m)| vk::PipelineShaderStageCreateInfo::default().stage(stage).module(m).name(c"main"))
+        .collect();
     // Vertices are read straight from buffers, so there is no vertex input.
     let vertex_input = vk::PipelineVertexInputStateCreateInfo::default();
     let assembly =
@@ -128,6 +166,9 @@ unsafe fn pipeline(
         .polygon_mode(vk::PolygonMode::FILL)
         .cull_mode(if scene { vk::CullModeFlags::BACK } else { vk::CullModeFlags::NONE })
         .front_face(vk::FrontFace::COUNTER_CLOCKWISE)
+        // Shadow maps lean away from the light a little, so that surfaces do not shade themselves.
+        .depth_bias_enable(shadow)
+        .depth_bias_slope_factor(1.5)
         .line_width(1.0);
     let samples = vk::PipelineMultisampleStateCreateInfo::default().rasterization_samples(if scene {
         SAMPLES
@@ -135,13 +176,14 @@ unsafe fn pipeline(
         vk::SampleCountFlags::TYPE_1
     });
     // Reversed depth: near is 1, infinity is 0. It keeps precision across thousands of kilometres.
+    // Shadow maps are orthographic, where that makes no difference, and use the usual order.
     let depth = vk::PipelineDepthStencilStateCreateInfo::default()
-        .depth_test_enable(scene)
-        .depth_write_enable(scene)
-        .depth_compare_op(vk::CompareOp::GREATER);
+        .depth_test_enable(scene || shadow)
+        .depth_write_enable(scene || shadow)
+        .depth_compare_op(if shadow { vk::CompareOp::LESS } else { vk::CompareOp::GREATER });
     let mut attachment =
         vk::PipelineColorBlendAttachmentState::default().color_write_mask(vk::ColorComponentFlags::RGBA);
-    if add {
+    if kind == Kind::ScreenAdd {
         attachment = attachment
             .blend_enable(true)
             .src_color_blend_factor(vk::BlendFactor::ONE)
@@ -156,7 +198,7 @@ unsafe fn pipeline(
     let dynamic = vk::PipelineDynamicStateCreateInfo::default()
         .dynamic_states(&[vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR]);
     let mut rendering = vk::PipelineRenderingCreateInfo::default().color_attachment_formats(formats);
-    if scene {
+    if scene || shadow {
         rendering = rendering.depth_attachment_format(DEPTH);
     }
     let info = vk::GraphicsPipelineCreateInfo::default()
@@ -174,8 +216,9 @@ unsafe fn pipeline(
     let made = d
         .create_graphics_pipelines(vk::PipelineCache::null(), &[info], None)
         .map_err(|(_, e)| format!("building a pipeline: {e}"));
-    d.destroy_shader_module(vs, None);
-    d.destroy_shader_module(fs, None);
+    for (_, m) in modules {
+        d.destroy_shader_module(m, None);
+    }
     Ok(made?[0])
 }
 
@@ -189,26 +232,32 @@ pub struct Targets {
     pub normal: Image,
     pub depth: Image,
     pub ao: Image,
+    /// The opaque picture, for glass to look through.
+    pub behind_color: Image,
+    pub behind_depth: Image,
     pub bloom: Vec<Image>,
     descriptors: vk::DescriptorPool,
     pub occlusion_set: vk::DescriptorSet,
+    pub glass_set: vk::DescriptorSet,
     pub color_set: vk::DescriptorSet,
     pub bloom_sets: Vec<vk::DescriptorSet>,
     pub composite_set: vk::DescriptorSet,
 }
 
 impl Targets {
-    pub fn new(gpu: &mut Gpu, p: &Pipelines, extent: vk::Extent2D) -> Fallible<Self> {
+    pub fn new(gpu: &mut Gpu, p: &Pipelines, shadow: &Shadow, extent: vk::Extent2D) -> Fallible<Self> {
         use vk::ImageUsageFlags as U;
         let one = vk::SampleCountFlags::TYPE_1;
         let sampled = U::COLOR_ATTACHMENT | U::SAMPLED;
-        let transient = U::TRANSIENT_ATTACHMENT;
-        let color_ms = gpu.image("color x4", HDR, extent, SAMPLES, U::COLOR_ATTACHMENT | transient)?;
-        let normal_ms = gpu.image("normal x4", NORMAL, extent, SAMPLES, U::COLOR_ATTACHMENT | transient)?;
-        let depth_ms = gpu.image("depth x4", DEPTH, extent, SAMPLES, U::DEPTH_STENCIL_ATTACHMENT | transient)?;
+        let color_ms = gpu.image("color x4", HDR, extent, SAMPLES, U::COLOR_ATTACHMENT)?;
+        let normal_ms = gpu.image("normal x4", NORMAL, extent, SAMPLES, U::COLOR_ATTACHMENT)?;
+        let depth_ms = gpu.image("depth x4", DEPTH, extent, SAMPLES, U::DEPTH_STENCIL_ATTACHMENT)?;
         let color = gpu.image("color", HDR, extent, one, sampled)?;
         let normal = gpu.image("normal", NORMAL, extent, one, sampled)?;
         let depth = gpu.image("depth", DEPTH, extent, one, U::DEPTH_STENCIL_ATTACHMENT | U::SAMPLED)?;
+        let behind_color = gpu.image("colour behind glass", HDR, extent, one, sampled)?;
+        let behind_depth =
+            gpu.image("depth behind glass", DEPTH, extent, one, U::DEPTH_STENCIL_ATTACHMENT | U::SAMPLED)?;
         let ao = gpu.image("occlusion", AO, extent, one, sampled)?;
         let mut bloom = Vec::new();
         for i in 1..=BLOOM_LEVELS {
@@ -218,7 +267,7 @@ impl Targets {
 
         // SAFETY: the sets only name images owned by this struct, which outlive them.
         unsafe {
-            let count = 3 + BLOOM_LEVELS;
+            let count = 4 + BLOOM_LEVELS;
             let size = vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
                 descriptor_count: count * BINDINGS,
@@ -239,12 +288,15 @@ impl Targets {
                             .set_layouts(std::slice::from_ref(&p.set_layout)),
                     )
                     .map_err(vk_err("descriptor set"))?[0];
-                // Unused bindings repeat the last image so that every binding is valid.
+                // Unused picture bindings repeat the last image so that every binding is valid.
                 let infos: Vec<_> = (0..BINDINGS as usize)
-                    .map(|i| vk::DescriptorImageInfo {
-                        sampler: p.sampler,
-                        image_view: images[i.min(images.len() - 1)].view,
-                        image_layout: vk::ImageLayout::READ_ONLY_OPTIMAL,
+                    .map(|i| {
+                        let (sampler, image_view) = match BINDINGS as usize - i {
+                            2 => (p.shadow_sampler, shadow.image.view),
+                            1 => (p.sampler, shadow.image.view),
+                            _ => (p.sampler, images[i.min(images.len() - 1)].view),
+                        };
+                        vk::DescriptorImageInfo { sampler, image_view, image_layout: vk::ImageLayout::READ_ONLY_OPTIMAL }
                     })
                     .collect();
                 let write = vk::WriteDescriptorSet::default()
@@ -256,9 +308,10 @@ impl Targets {
             };
             Ok(Targets {
                 occlusion_set: set(&[&depth, &normal])?,
+                glass_set: set(&[&behind_color, &behind_depth])?,
                 color_set: set(&[&color])?,
                 bloom_sets: bloom.iter().map(|b| set(&[b])).collect::<Fallible<_>>()?,
-                composite_set: set(&[&color, &depth, &ao, &bloom[0]])?,
+                composite_set: set(&[&color, &depth, &ao, &bloom[0], &normal])?,
                 extent,
                 color_ms,
                 normal_ms,
@@ -267,6 +320,8 @@ impl Targets {
                 normal,
                 depth,
                 ao,
+                behind_color,
+                behind_depth,
                 bloom,
                 descriptors,
             })
@@ -280,8 +335,42 @@ impl Targets {
         for i in [self.color_ms, self.normal_ms, self.depth_ms, self.color, self.normal, self.depth, self.ao] {
             gpu.free_image(i);
         }
+        gpu.free_image(self.behind_color);
+        gpu.free_image(self.behind_depth);
         for i in self.bloom {
             gpu.free_image(i);
         }
+    }
+}
+
+/// The shadow map, for styles with a sun.
+pub struct Shadow {
+    pub image: Image,
+    pub layers: Vec<vk::ImageView>,
+}
+
+impl Shadow {
+    pub fn new(gpu: &mut Gpu) -> Fallible<Self> {
+        let image = gpu.image_array(
+            "shadows",
+            DEPTH,
+            vk::Extent2D { width: SHADOW_SIZE, height: SHADOW_SIZE },
+            vk::SampleCountFlags::TYPE_1,
+            vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
+            CASCADES as u32,
+        )?;
+        let layers = (0..CASCADES as u32)
+            .map(|i| gpu.array_view(image.raw, DEPTH, i, 1, false))
+            .collect::<Fallible<_>>()?;
+        Ok(Shadow { image, layers })
+    }
+
+    /// The caller must make sure the GPU has finished with this.
+    pub fn destroy(self, gpu: &mut Gpu) {
+        for v in self.layers {
+            // SAFETY: guaranteed idle by the caller.
+            unsafe { gpu.device.destroy_image_view(v, None) };
+        }
+        gpu.free_image(self.image);
     }
 }

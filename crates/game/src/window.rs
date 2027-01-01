@@ -3,7 +3,7 @@
 use crate::camera::{Camera, VIEWS};
 use crate::{shot::summary, streamer::Streamer};
 use cubit_render::{Renderer, View};
-use cubit_world::{measure::HALF_CITY, STADION};
+use cubit_world::{measure::HALF_CITY, Style, STADION};
 use glam::Vec3;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -23,6 +23,8 @@ struct App {
     renderer: Option<Renderer>,
     window: Option<Window>,
     streamer: Streamer,
+    /// A style being loaded. It takes over once it is complete, so switching never shows a gap.
+    next: Option<Streamer>,
     camera: Camera,
     lamp: bool,
     held: HashSet<KeyCode>,
@@ -34,14 +36,15 @@ struct App {
     failure: Option<String>,
 }
 
-pub fn open(camera: Camera, lamp: bool) -> Result<(), String> {
+pub fn open(camera: Camera, style: Style, lamp: bool) -> Result<(), String> {
     let events = EventLoop::new().map_err(|e| format!("Could not start the window system: {e}"))?;
     events.set_control_flow(ControlFlow::Poll);
     let now = Instant::now();
     let mut app = App {
         renderer: None,
         window: None,
-        streamer: Streamer::new(),
+        streamer: Streamer::new(style),
+        next: None,
         camera,
         lamp,
         held: HashSet::new(),
@@ -96,11 +99,25 @@ impl App {
                     w.set_fullscreen(full);
                 }
             }
-            KeyCode::Digit1 | KeyCode::Digit2 | KeyCode::Digit3 | KeyCode::Digit4 | KeyCode::Digit5 => {
-                let i = code as usize - KeyCode::Digit1 as usize;
-                self.camera = Camera { speed: self.camera.speed, ..Camera::at_view(i.min(VIEWS.len() - 1)) };
+            _ => {
+                let digits = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5];
+                let views = [KeyCode::F1, KeyCode::F2, KeyCode::F3, KeyCode::F4, KeyCode::F5];
+                if let Some(i) = digits.iter().position(|k| *k == code) {
+                    self.switch_to(Style::ALL[i]);
+                } else if let Some(i) = views.iter().position(|k| *k == code).filter(|i| *i < VIEWS.len()) {
+                    self.camera = Camera { speed: self.camera.speed, ..Camera::at_view(i) };
+                }
             }
-            _ => {}
+        }
+    }
+
+    fn switch_to(&mut self, style: Style) {
+        // Whatever was on its way is no longer wanted.
+        if let (Some(old), Some(r)) = (self.next.take(), &mut self.renderer) {
+            r.clear_style(old.style);
+        }
+        if style != self.streamer.style {
+            self.next = Some(Streamer::new(style));
         }
     }
 
@@ -121,7 +138,15 @@ impl App {
         );
         self.camera.fly(push, self.held.contains(&KeyCode::ShiftLeft), dt);
         self.streamer.update(self.camera.position, renderer);
+        if let Some(next) = &mut self.next {
+            next.update(self.camera.position, renderer);
+            if next.is_settled() && renderer.is_settled() {
+                renderer.clear_style(self.streamer.style);
+                self.streamer = self.next.take().unwrap();
+            }
+        }
         renderer.render(&View {
+            style: self.streamer.style,
             position: self.camera.position,
             forward: self.camera.forward(),
             fov_y: FOV_Y,
@@ -135,8 +160,10 @@ impl App {
         if elapsed > 0.5 {
             let p = self.camera.position;
             window.set_title(&format!(
-                "cubit | {:.0} fps | {:.2} stadia from the gate, {:.0} m {} the street | {:.0} m/s | {}",
+                "cubit | {} | {:.0} fps, GPU {:.1} ms | {:.2} stadia from the gate, {:.0} m {} the street | {:.0} m/s | {}",
+                self.streamer.style.name(),
                 self.frames as f64 / elapsed,
+                renderer.stats.gpu_ms,
                 HALF_CITY as f64 - p.x / STADION,
                 p.y.abs(),
                 if p.y < 0.0 { "below" } else { "above" },

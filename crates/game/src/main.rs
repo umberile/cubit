@@ -6,10 +6,13 @@ mod shot;
 mod streamer;
 mod window;
 
+use cubit_world::Style;
+
 const HELP: &str = "\
 cubit
 
   cubit                      open the window
+  cubit --style NAME         start in: basilica, monolith, engraving, lattice, ossuary
   cubit --view NAME          start at: arrival, gate, nave, below, outside
   cubit --shot FILE.png      draw one picture without opening a window
         --size 1920x1080     size of that picture
@@ -25,6 +28,7 @@ fn main() {
 
 fn run() -> Result<(), String> {
     let mut view = 0;
+    let mut style = Style::Basilica;
     let mut shot = None;
     let mut size = (1920, 1080);
     let mut lamp = true;
@@ -38,6 +42,13 @@ fn run() -> Result<(), String> {
                     .iter()
                     .position(|v| v.0 == name)
                     .ok_or(format!("There is no view called {name}\n\n{HELP}"))?;
+            }
+            "--style" => {
+                let name = value("a name")?;
+                style = Style::ALL
+                    .into_iter()
+                    .find(|s| s.name().eq_ignore_ascii_case(&name))
+                    .ok_or(format!("There is no style called {name}\n\n{HELP}"))?;
             }
             "--shot" => shot = Some(value("a file name")?),
             "--size" => {
@@ -58,8 +69,8 @@ fn run() -> Result<(), String> {
     }
     let camera = camera::Camera::at_view(view);
     match shot {
-        Some(path) => shot::take(&path, size, camera, lamp),
-        None => window::open(camera, lamp),
+        Some(path) => shot::take(&path, size, camera, style, lamp),
+        None => window::open(camera, style, lamp),
     }
 }
 

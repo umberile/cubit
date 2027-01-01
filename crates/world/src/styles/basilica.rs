@@ -1,4 +1,5 @@
-//! Turning a cell into architecture.
+//! Basilica: arches, piers and ornament at every scale, in white stone and gold, over a dark
+//! underlayer of red jasper and dead machinery.
 //!
 //! Detail comes in three tiers. Each tier only adds to the one before it, so distant views use
 //! tier 0 alone and nothing has to be simplified after the fact:
@@ -7,129 +8,51 @@
 //! * tier 1: 10 to 50 m elements
 //! * tier 2: human scale
 
-use crate::city::{self, is_open, is_outside};
+use crate::build::*;
+use crate::city;
 use crate::measure::CELL;
-use crate::piece::{Material, Material::*, Piece, Shape, Shape::*};
+use crate::piece::{Piece, Shape};
 use crate::rng::Rng;
 use glam::{IVec3, Quat, Vec3};
+use Material::*;
 
-const H: f32 = CELL / 2.0;
-/// Half-size of slabs that must meet their neighbours without a crack.
-const LAP: f32 = H + 0.2;
-/// 1/sqrt(2), written out so that no trigonometry is involved.
-const R2: f32 = std::f32::consts::FRAC_1_SQRT_2;
-
-/// Builds pieces in a local frame: X along the surface, Y up it, Z out of it.
-struct Frame<'a> {
-    out: &'a mut Vec<Piece>,
-    origin: Vec3,
-    rot: Quat,
-    rng: Rng,
+/// Must match the constants in `crates/render/shaders/basilica/surface.frag`.
+#[derive(Clone, Copy)]
+#[repr(u8)]
+enum Material {
+    Alabaster = 0,
+    Gold = 1,
+    /// Light with no lamp behind it.
+    Glory = 2,
+    Jasper = 3,
+    Iron = 4,
+    Cable = 5,
+    Ember = 6,
+    Gem = 7,
+    StreetGlass = 8,
+    Pearl = 9,
 }
 
-impl Frame<'_> {
-    fn put(&mut self, shape: Shape, material: Material, at: [f32; 3], half: [f32; 3]) {
-        self.put_rot(shape, material, at, half, Quat::IDENTITY);
-    }
-
-    fn put_rot(&mut self, shape: Shape, material: Material, at: [f32; 3], half: [f32; 3], rot: Quat) {
-        self.out.push(Piece {
-            pos: self.origin + self.rot * Vec3::from(at),
-            half: half.into(),
-            rot: self.rot * rot,
-            shape,
-            material,
-            seed: self.rng.next_u32() as u16,
-        });
-    }
-
-    fn block(&mut self, m: Material, at: [f32; 3], half: [f32; 3]) {
-        self.put(Block, m, at, half);
-    }
-
-    /// A half ring whose feet stand at height `spring`.
-    fn arch(&mut self, m: Material, u: f32, spring: f32, n: f32, radius: f32, depth: f32) {
-        self.put(Arch, m, [u, spring + radius / 2.0, n], [radius, radius / 2.0, depth]);
-    }
-
-    /// A round bar between two points.
-    fn bar(&mut self, m: Material, a: Vec3, b: Vec3, radius: f32) {
-        let d = b - a;
-        let len = d.length();
-        let rot = Quat::from_rotation_arc(Vec3::Y, d / len);
-        // A little overlap hides the joints between segments.
-        self.put_rot(Column, m, ((a + b) / 2.0).into(), [radius, len / 2.0 + radius * 0.3, radius], rot);
-    }
-
-    /// A slack cable. A parabola is close enough to a catenary and needs no `cosh`.
-    fn cable(&mut self, a: Vec3, b: Vec3, sag: f32, radius: f32, segments: u32) {
-        let point = |i: u32| {
-            let t = i as f32 / segments as f32;
-            a + (b - a) * t - Vec3::Y * (sag * 4.0 * t * (1.0 - t))
-        };
-        for i in 0..segments {
-            self.bar(Cable, point(i), point(i + 1), radius);
-        }
+impl From<Material> for u8 {
+    fn from(m: Material) -> u8 {
+        m as u8
     }
 }
 
-/// Emits every piece of one tier that belongs to `cell`. `base` is the cell's minimum corner
-/// relative to the chunk's origin.
 pub fn build_cell(cell: IVec3, tier: u8, base: Vec3, out: &mut Vec<Piece>) {
-    if !is_open(cell) {
-        return;
-    }
-    let centre = base + Vec3::splat(H);
-
-    let walls = [
-        (IVec3::Z, Quat::from_xyzw(0.0, 1.0, 0.0, 0.0)),
-        (IVec3::NEG_Z, Quat::IDENTITY),
-        (IVec3::X, Quat::from_xyzw(0.0, -R2, 0.0, R2)),
-        (IVec3::NEG_X, Quat::from_xyzw(0.0, R2, 0.0, R2)),
-    ];
-    for (i, (dir, rot)) in walls.into_iter().enumerate() {
-        if is_open(cell + dir) {
-            continue;
-        }
-        let mut f = Frame {
-            origin: centre + dir.as_vec3() * H,
-            rot,
-            rng: Rng::at(cell, 100 + i as u64 * 10 + tier as u64),
-            out,
-        };
-        if is_outside(cell) {
-            outer_wall(&mut f, tier);
+    for_walls(cell, tier, base, out, |f, side| {
+        if city::is_outside(cell) {
+            outer_wall(f, tier);
         } else if cell.y >= 0 {
-            upper_wall(&mut f, cell, i as u64, tier);
+            upper_wall(f, cell, side, tier);
         } else {
-            lower_wall(&mut f, cell, tier);
+            lower_wall(f, cell, tier);
         }
+    });
+    for_floors(cell, tier, base, out, |f, _| floor(f, cell, tier));
+    if !city::is_outside(cell) {
+        nave(&mut free_frame(cell, tier, base, out), cell, tier);
     }
-
-    for (i, (dir, rot)) in [
-        (IVec3::NEG_Y, Quat::from_xyzw(-R2, 0.0, 0.0, R2)),
-        (IVec3::Y, Quat::from_xyzw(R2, 0.0, 0.0, R2)),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        if is_open(cell + dir) || is_outside(cell) {
-            continue;
-        }
-        let mut f = Frame {
-            origin: centre + dir.as_vec3() * H,
-            rot,
-            rng: Rng::at(cell, 200 + i as u64 * 10 + tier as u64),
-            out,
-        };
-        floor(&mut f, cell, tier);
-    }
-
-    if is_outside(cell) {
-        return;
-    }
-    let mut f = Frame { origin: centre, rot: Quat::IDENTITY, rng: Rng::at(cell, 300 + tier as u64), out };
-    nave(&mut f, cell, tier);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -185,7 +108,7 @@ fn niche(f: &mut Frame, tier: u8) {
             for s in [-1.0, 1.0] {
                 for i in 0..3 {
                     let n = -38.0 + i as f32 * 14.0;
-                    f.put(Column, Alabaster, [s * 58.0, -46.0, n], [3.6, 42.0, 3.6]);
+                    f.put(Shape::COLUMN, Alabaster, [s * 58.0, -46.0, n], [3.6, 42.0, 3.6]);
                     f.block(Gold, [s * 58.0, -3.0, n], [5.0, 1.6, 5.0]);
                 }
                 f.block(Glory, [s * 63.2, -60.0, -22.0], [0.5, 0.6, 22.0]);
@@ -299,15 +222,15 @@ fn pipes(f: &mut Frame, tier: u8) {
                 let u = -70.0 + i as f32 * 21.0;
                 let step = (i as f32 - 3.5).abs();
                 let half = 74.0 - step * 9.0;
-                f.put(Column, Alabaster, [u, H - 14.0 - half, -2.0], [8.6, half, 8.6]);
-                f.put(Column, Gold, [u, H - 12.0 - half * 2.0, -2.0], [9.4, 2.4, 9.4]);
+                f.put(Shape::COLUMN, Alabaster, [u, H - 14.0 - half, -2.0], [8.6, half, 8.6]);
+                f.put(Shape::COLUMN, Gold, [u, H - 12.0 - half * 2.0, -2.0], [9.4, 2.4, 9.4]);
             }
         }
         1 => {
             for i in 0..8 {
                 let u = -70.0 + i as f32 * 21.0;
                 f.block(Glory, [u + 10.5, -8.0, -10.0], [0.5, 60.0, 0.5]);
-                f.put(Column, Gold, [u, 40.0, -2.0], [9.1, 0.7, 9.1]);
+                f.put(Shape::COLUMN, Gold, [u, 40.0, -2.0], [9.1, 0.7, 9.1]);
             }
         }
         _ => windows(f, 0.0, 80.0, [-76.0, 72.0], -10.8, 9, 16),
@@ -365,7 +288,7 @@ fn lower_wall(f: &mut Frame, cell: IVec3, tier: u8) {
             // Mains that run the length of the city.
             for (v, r) in [(-52.0, 7.0), (18.0, 4.5), (31.0, 4.5)] {
                 let lie = Quat::from_xyzw(0.0, 0.0, R2, R2);
-                f.put_rot(Column, Iron, [0.0, v, 16.0 + r], [r, H, r], lie);
+                f.put_rot(Shape::COLUMN, Iron, [0.0, v, 16.0 + r], [r, H, r], lie);
             }
         }
         1 => {
@@ -379,13 +302,13 @@ fn lower_wall(f: &mut Frame, cell: IVec3, tier: u8) {
             for _ in 0..6 {
                 let u = f.rng.range(-H, H);
                 let r = f.rng.range(0.8, 2.4);
-                f.put(Column, Iron, [u, 0.0, 19.0 + r], [r, H, r]);
+                f.put(Shape::COLUMN, Iron, [u, 0.0, 19.0 + r], [r, H, r]);
             }
             for _ in 0..4 {
                 let a = Vec3::new(f.rng.range(-H, 0.0), f.rng.range(-10.0, H), f.rng.range(16.0, 32.0));
                 let b = Vec3::new(f.rng.range(0.0, H), f.rng.range(-10.0, H), f.rng.range(16.0, 32.0));
                 let (sag, r) = (f.rng.range(12.0, 60.0), f.rng.range(0.25, 0.8));
-                f.cable(a, b, sag, r, 9);
+                f.cable(Cable, a, b, sag, r, 9);
             }
             // Emergency lighting: a few still answer.
             if f.rng.chance(0.55) {
@@ -410,7 +333,7 @@ fn lower_wall(f: &mut Frame, cell: IVec3, tier: u8) {
                 let a = Vec3::new(f.rng.range(-H, H), f.rng.range(-60.0, H), f.rng.range(18.0, 26.0));
                 let b = a + Vec3::new(f.rng.range(-26.0, 26.0), f.rng.range(-14.0, 14.0), 0.5);
                 let sag = f.rng.range(2.0, 12.0);
-                f.cable(a, b, sag, 0.09, 7);
+                f.cable(Cable, a, b, sag, 0.09, 7);
             }
             for _ in 0..5 {
                 let (u, v) = (f.rng.range(-80.0, 80.0), f.rng.range(-80.0, 80.0));
@@ -429,7 +352,7 @@ fn gems(f: &mut Frame) {
         let r = len * f.rng.range(0.12, 0.22);
         let foot = Vec3::new(u + f.rng.range(-12.0, 12.0), v + f.rng.range(-12.0, 12.0), 6.0);
         let rot = Quat::from_rotation_arc(Vec3::Y, lean);
-        f.put_rot(Crystal, Gem, (foot + lean * len).into(), [r, len, r], rot);
+        f.put_rot(Shape::CRYSTAL, Gem, (foot + lean * len).into(), [r, len, r], rot);
     }
 }
 
@@ -471,13 +394,6 @@ fn floor(f: &mut Frame, cell: IVec3, tier: u8) {
 
 // ---------------------------------------------------------------------------------------------
 // Structures standing free in the nave. The frame's origin is the centre of the cell.
-
-/// Half-width of the street of glass, in metres.
-pub const STREET_HALF: f32 = 46.0;
-/// How far the walkway at the foot of each wall reaches out.
-const WALKWAY: f32 = 34.0;
-/// Distance of the great columns from the middle of the nave.
-const COLUMN_Z: f32 = 150.0;
 
 fn nave(f: &mut Frame, cell: IVec3, tier: u8) {
     if city::inward(cell) == 0 {
@@ -578,7 +494,7 @@ fn slack_cables(f: &mut Frame, side: f32) {
         let a = Vec3::new(f.rng.range(-H, H), H + 160.0, -side * (H + 40.0));
         let b = Vec3::new(f.rng.range(-H, H), f.rng.range(-40.0, 120.0), side * (H - 8.0));
         let (sag, r) = (f.rng.range(30.0, 130.0), f.rng.range(0.4, 1.3));
-        f.cable(a, b, sag, r, 14);
+        f.cable(Cable, a, b, sag, r, 14);
     }
 }
 
@@ -587,13 +503,13 @@ fn column(f: &mut Frame, cell: IVec3, tier: u8) {
     let stone = if cell.y >= 0 { Alabaster } else { Jasper };
     match tier {
         0 => {
-            f.put(Column, stone, [0.0, 0.0, z], [17.0, H, 17.0]);
+            f.put(Shape::COLUMN, stone, [0.0, 0.0, z], [17.0, H, 17.0]);
             f.block(if cell.y >= 0 { Gold } else { Iron }, [0.0, H, z], [21.0, 3.0, 21.0]);
         }
         1 => {
             for (dx, dz) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
                 let m = if cell.y >= 0 { stone } else { Iron };
-                f.put(Column, m, [dx * 14.5, 0.0, z + dz * 14.5], [3.4, H, 3.4]);
+                f.put(Shape::COLUMN, m, [dx * 14.5, 0.0, z + dz * 14.5], [3.4, H, 3.4]);
             }
             if cell.y >= 0 {
                 f.block(Glory, [0.0, 0.0, z + 17.0], [0.45, H - 8.0, 0.5]);
@@ -615,7 +531,7 @@ fn ribs(f: &mut Frame, cell: IVec3, tier: u8) {
         return;
     };
     let ring = |f: &mut Frame, m, r: f32, d: f32| {
-        f.put_rot(Arch, m, [0.0, -H + r / 2.0, 0.0], [r, r / 2.0, d], along);
+        f.put_rot(Shape::ARCH, m, [0.0, -H + r / 2.0, 0.0], [r, r / 2.0, d], along);
     };
     match tier {
         0 => {
@@ -635,8 +551,8 @@ fn gate(f: &mut Frame, tier: u8) {
     let along = Quat::from_xyzw(0.0, R2, 0.0, R2);
     let r = 1.5 * CELL;
     let spring = CELL * city::GATE_HEIGHT as f32 - H - r;
-    f.put_rot(Arch, Pearl, [0.0, spring + r / 2.0, 0.0], [r + 4.0, r / 2.0 + 2.0, 60.0], along);
-    f.put_rot(Arch, Gold, [-58.0, spring + r / 2.0, 0.0], [r * 0.9, r * 0.45, 5.0], along);
+    f.put_rot(Shape::ARCH, Pearl, [0.0, spring + r / 2.0, 0.0], [r + 4.0, r / 2.0 + 2.0, 60.0], along);
+    f.put_rot(Shape::ARCH, Gold, [-58.0, spring + r / 2.0, 0.0], [r * 0.9, r * 0.45, 5.0], along);
     // Fill between the round arch and the square opening, following the curve.
     for i in 0..8 {
         let z0 = r * i as f32 / 8.0;

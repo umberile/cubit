@@ -5,13 +5,13 @@ use glam::{DVec3, IVec3, Vec3};
 
 const SPAWN: DVec3 = DVec3::new((HALF_CITY - 6) as f64 * STADION, 2.0, 0.0);
 
-fn fingerprint(ids: &[ChunkId]) -> u64 {
+fn fingerprint(style: Style, ids: &[ChunkId]) -> u64 {
     let mut h = 0xcbf2_9ce4_8422_2325u64;
     let mut eat = |v: u32| h = (h ^ v as u64).wrapping_mul(0x0000_0100_0000_01b3);
     for &id in ids {
-        for p in generate(id).pieces {
+        for p in generate(style, id).pieces {
             p.pos.to_array().iter().chain(&p.half.to_array()).chain(&p.rot.to_array()).for_each(|f| eat(f.to_bits()));
-            eat(p.shape as u32 | (p.material as u32) << 8 | (p.seed as u32) << 16);
+            eat(p.shape.0 as u32 | (p.material as u32) << 8 | (p.seed as u32) << 16);
         }
     }
     h
@@ -22,7 +22,7 @@ fn fingerprint(ids: &[ChunkId]) -> u64 {
 #[test]
 fn the_city_has_not_changed() {
     let near: Vec<_> = wanted(SPAWN).into_iter().take(400).collect();
-    let got = fingerprint(&near);
+    let got = fingerprint(Style::Basilica, &near);
     assert_eq!(got, 0x7133_0f2a_5c71_4e45, "the city is now {got:#018x}");
 }
 
@@ -54,8 +54,8 @@ fn a_millimetre_survives_at_the_edge_of_the_city() {
 
 #[test]
 fn pieces_are_finite_and_inside_their_bounds() {
-    for id in wanted(SPAWN).into_iter().take(1500) {
-        let g = generate(id);
+    for (style, id) in Style::ALL.into_iter().flat_map(|s| wanted(SPAWN).into_iter().take(1500).map(move |id| (s, id))) {
+        let g = generate(style, id);
         let mut counted = 0;
         for r in &g.ranges {
             counted += r.len();
@@ -64,20 +64,28 @@ fn pieces_are_finite_and_inside_their_bounds() {
         for p in &g.pieces {
             assert!(p.pos.is_finite() && p.rot.is_normalized(), "{p:?}");
             assert!(p.half.min_element() > 0.0, "{p:?}");
+            assert!((p.shape.0 as usize) < Shape::COUNT, "{p:?}");
             assert!((p.pos - p.extent()).cmpge(g.min).all() && (p.pos + p.extent()).cmple(g.max).all());
         }
     }
 }
 
 #[test]
-fn the_view_fits_its_budget() {
+fn the_view_fits_its_budget_in_every_style() {
     let ids = wanted(SPAWN);
-    let mut per_tier = [0usize; 3];
-    for &id in &ids {
-        per_tier[id.tier as usize] += generate(id).pieces.len();
+    for style in Style::ALL {
+        let mut per_tier = [0usize; 3];
+        let mut largest = 0;
+        for &id in &ids {
+            let n = generate(style, id).pieces.len();
+            per_tier[id.tier as usize] += n;
+            largest = largest.max(n);
+        }
+        println!("{:10} pieces per tier {per_tier:?}, largest chunk {largest}", style.name());
+        assert!(per_tier.iter().sum::<usize>() < 600_000, "{style:?} {per_tier:?}");
+        // A chunk has to fit in one upload.
+        assert!(largest < 100_000, "{style:?} {largest}");
     }
-    println!("chunks {} pieces per tier {per_tier:?}", ids.len());
-    assert!(per_tier.iter().sum::<usize>() < 600_000, "{per_tier:?}");
 }
 
 #[test]

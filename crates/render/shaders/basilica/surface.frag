@@ -1,5 +1,6 @@
 #version 460
 #include "common.glsl"
+#include "basilica/light.glsl"
 
 layout(location = 0) centroid in vec3 inPos;
 layout(location = 1) centroid in vec3 inNormal;
@@ -12,7 +13,7 @@ layout(location = 5) flat in uint inTag;
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outNormal;
 
-// Must match `Material` in crates/world/src/piece.rs.
+// Must match `Material` in crates/world/src/styles/basilica.rs.
 const uint ALABASTER = 0, GOLD = 1, GLORY = 2, JASPER = 3, IRON = 4, CABLE = 5, EMBER = 6, GEM = 7,
            STREET_GLASS = 8, PEARL = 9;
 

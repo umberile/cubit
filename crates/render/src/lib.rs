@@ -1,43 +1,50 @@
 //! Draws the city. The game hands over chunks of pieces and a point of view; everything else
 //! about graphics stays in here.
 //!
-//! A frame: scene (4x MSAA, HDR) -> ambient occlusion -> bloom -> air, tone and output.
+//! A frame: shadows -> scene (4x MSAA, HDR) -> glass -> ambient occlusion -> bloom -> air and output.
+//! Styles without a sun or glass skip those steps.
 
 mod gpu;
 mod meshes;
 mod output;
 mod pool;
+mod styles;
 mod targets;
 
 pub use gpu::Fallible;
 
 use ash::vk;
 use bytemuck::{Pod, Zeroable};
-use cubit_world::{measure::HALF_CITY, ChunkGeometry, ChunkId, Shape, STADION, TIERS};
-use glam::{DVec3, Mat4, Vec3};
+use cubit_world::{measure::HALF_CITY, ChunkGeometry, ChunkId, Shape, Style, STADION, TIERS};
+use glam::{DVec3, Mat4, Vec3, Vec4};
 use gpu::{vk_err, whole, Buffer, Gpu, Image};
 use gpu_allocator::MemoryLocation;
-use meshes::Meshes;
+use meshes::{Meshes, ShapeSet};
 use output::{Output, Window};
 use pool::RangePool;
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
-use targets::{Pipelines, Targets, PUSH_STAGES};
+use styles::look;
+use targets::{Pipelines, Shadow, Targets, CASCADES, PUSH_STAGES, SHADOW_SIZE};
 
 const FRAMES: usize = 2;
-/// Room for about three times what one view needs.
-const MAX_INSTANCES: u32 = 1_500_000;
-const MAX_DRAWS: usize = 16_384;
+/// Room for two styles at once, while one replaces the other.
+const MAX_INSTANCES: u32 = 2_000_000;
+const MAX_DRAWS: usize = 65_536;
 /// Most geometry copied to the GPU in one frame, so that streaming cannot cause a hitch.
 const UPLOAD_BYTES: usize = 4 << 20;
 const NEAR: f32 = 0.1;
-/// Beyond this distance a tier's blocks are drawn without bevels.
-const PLAIN_BLOCKS: [f32; TIERS.len()] = [1500.0, 700.0, 200.0];
+/// Half-width of each shadow cascade in metres, and how deep the light's view is.
+const CASCADE_RADIUS: [f32; CASCADES] = [90.0, 420.0, 2000.0, 9500.0];
+const SUN_RANGE: f32 = 30_000.0;
+/// Beyond this distance a tier uses the far version of its shapes.
+const FAR_SHAPES: [f32; TIERS.len()] = [1500.0, 700.0, 200.0];
 
 /// A point of view.
 #[derive(Clone, Copy, Debug)]
 pub struct View {
+    pub style: Style,
     pub position: DVec3,
     pub forward: Vec3,
     /// Vertical field of view in radians.
@@ -52,6 +59,8 @@ pub struct Stats {
     pub draws: usize,
     pub pieces: usize,
     pub triangles: usize,
+    /// Time the GPU spent on a recent frame, in milliseconds. Zero if it cannot tell.
+    pub gpu_ms: f32,
 }
 
 #[repr(C)]
@@ -84,6 +93,10 @@ struct FrameData {
     vertices: u64,
     instances: u64,
     draws: u64,
+    sun: [f32; 3],
+    has_sun: f32,
+    shadow_texel: [f32; CASCADES],
+    shadow_proj: [[f32; 16]; CASCADES],
 }
 
 #[repr(C)]
@@ -113,6 +126,19 @@ struct Frame {
     draws: Buffer,
     indirect: Buffer,
     staging: Buffer,
+    timer: vk::QueryPool,
+    timed: bool,
+}
+
+/// Consecutive entries in a frame's draw list.
+type DrawRange = Range<u32>;
+
+/// Everything one frame draws, by pass.
+struct DrawList {
+    opaque: DrawRange,
+    glass: DrawRange,
+    /// Empty for styles without a sun.
+    shadows: Vec<DrawRange>,
 }
 
 struct Loaded {
@@ -136,15 +162,20 @@ pub struct Renderer {
     vertices: Option<Buffer>,
     indices: Option<Buffer>,
     instances: Option<Buffer>,
-    meshes: Meshes,
+    shadow: Option<Shadow>,
+    /// In the order of `Style::ALL`, like the two below.
+    shapes: Vec<ShapeSet>,
+    suns: Vec<Option<Vec3>>,
+    glass: Vec<&'static [Shape]>,
     pool: RangePool,
-    chunks: HashMap<ChunkId, Loaded>,
-    uploads: VecDeque<(ChunkId, Vec<Instance>)>,
+    chunks: HashMap<(Style, ChunkId), Loaded>,
+    uploads: VecDeque<((Style, ChunkId), Vec<Instance>)>,
     /// Ranges the GPU may still be reading, with the frame they were given up in.
     retired: Vec<(u64, u32, u32)>,
     wanted: vk::Extent2D,
     stale: bool,
     warned_full: bool,
+    gpu_ms: f32,
     pub stats: Stats,
     gpu: Gpu,
 }
@@ -168,7 +199,18 @@ impl Renderer {
     fn new(mut gpu: Gpu, output: Output, wanted: vk::Extent2D) -> Fallible<Self> {
         use vk::BufferUsageFlags as U;
         let pipelines = Pipelines::new(&gpu, output.format())?;
-        let meshes = Meshes::build();
+        let shadow = Shadow::new(&mut gpu)?;
+        let mut meshes = Meshes::default();
+        let common = meshes.common();
+        let (mut shapes, mut suns, mut glass) = (Vec::new(), Vec::new(), Vec::new());
+        for style in Style::ALL {
+            let look = look(style);
+            let mut set = common.clone();
+            (look.shapes)(&mut meshes, &mut set);
+            shapes.push(set);
+            suns.push(look.sun.map(Vec3::normalize));
+            glass.push(look.glass.map_or(&[][..], |g| g.shapes));
+        }
 
         // Small and read every frame, but never written again.
         let bytes: &[u8] = bytemuck::cast_slice(&meshes.vertices);
@@ -188,7 +230,7 @@ impl Renderer {
         let mut frames = Vec::new();
         for _ in 0..FRAMES {
             // SAFETY: plain object creation.
-            let (pool, cmd, done, acquired) = unsafe {
+            let (pool, cmd, done, acquired, timer) = unsafe {
                 let d = &gpu.device;
                 let pool = d
                     .create_command_pool(&vk::CommandPoolCreateInfo::default().queue_family_index(gpu.family), None)
@@ -201,7 +243,9 @@ impl Renderer {
                 let done = d
                     .create_fence(&vk::FenceCreateInfo::default().flags(vk::FenceCreateFlags::SIGNALED), None)
                     .map_err(vk_err("fence"))?;
-                (pool, cmd, done, d.create_semaphore(&Default::default(), None).map_err(vk_err("semaphore"))?)
+                let acquired = d.create_semaphore(&Default::default(), None).map_err(vk_err("semaphore"))?;
+                let info = vk::QueryPoolCreateInfo::default().query_type(vk::QueryType::TIMESTAMP).query_count(2);
+                (pool, cmd, done, acquired, d.create_query_pool(&info, None).map_err(vk_err("timer"))?)
             };
             let host = MemoryLocation::CpuToGpu;
             frames.push(Frame {
@@ -213,6 +257,8 @@ impl Renderer {
                 draws: gpu.buffer("draws", (MAX_DRAWS * size_of::<DrawData>()) as u64, U::STORAGE_BUFFER, host)?,
                 indirect: gpu.buffer("indirect", (MAX_DRAWS * size_of::<Indirect>()) as u64, U::INDIRECT_BUFFER, host)?,
                 staging: gpu.buffer("staging", UPLOAD_BYTES as u64, U::TRANSFER_SRC, host)?,
+                timer,
+                timed: false,
             });
         }
 
@@ -225,7 +271,10 @@ impl Renderer {
             vertices: Some(vertices),
             indices: Some(indices),
             instances: Some(instances),
-            meshes,
+            shadow: Some(shadow),
+            shapes,
+            suns,
+            glass,
             pool: RangePool::new(MAX_INSTANCES),
             chunks: HashMap::new(),
             uploads: VecDeque::new(),
@@ -233,6 +282,7 @@ impl Renderer {
             wanted,
             stale: true,
             warned_full: false,
+            gpu_ms: 0.0,
             stats: Stats::default(),
             gpu,
         })
@@ -252,8 +302,8 @@ impl Renderer {
         self.uploads.is_empty()
     }
 
-    pub fn add_chunk(&mut self, id: ChunkId, geometry: &ChunkGeometry) {
-        self.remove_chunk(id);
+    pub fn add_chunk(&mut self, style: Style, id: ChunkId, geometry: &ChunkGeometry) {
+        self.remove_chunk(style, id);
         let len = geometry.pieces.len() as u32;
         if len == 0 {
             return;
@@ -273,12 +323,12 @@ impl Renderer {
                 pos: p.pos.into(),
                 half: p.half.into(),
                 rot: p.rot.to_array().map(|v| (v * 32767.0).round() as i16),
-                tag: p.shape as u32 | (p.material as u32) << 8 | (p.seed as u32) << 16,
+                tag: p.shape.0 as u32 | (p.material as u32) << 8 | (p.seed as u32) << 16,
             })
             .collect();
-        self.uploads.push_back((id, packed));
+        self.uploads.push_back(((style, id), packed));
         self.chunks.insert(
-            id,
+            (style, id),
             Loaded {
                 origin: id.origin(),
                 start,
@@ -291,10 +341,18 @@ impl Renderer {
         );
     }
 
-    pub fn remove_chunk(&mut self, id: ChunkId) {
-        if let Some(c) = self.chunks.remove(&id) {
+    /// Forgets everything belonging to a style.
+    pub fn clear_style(&mut self, style: Style) {
+        let ids: Vec<_> = self.chunks.keys().filter(|(s, _)| *s == style).map(|(_, id)| *id).collect();
+        for id in ids {
+            self.remove_chunk(style, id);
+        }
+    }
+
+    pub fn remove_chunk(&mut self, style: Style, id: ChunkId) {
+        if let Some(c) = self.chunks.remove(&(style, id)) {
             if !c.ready {
-                self.uploads.retain(|(u, _)| *u != id);
+                self.uploads.retain(|(u, _)| *u != (style, id));
             }
             self.retired.push((self.count, c.start, c.len));
         }
@@ -313,6 +371,12 @@ impl Renderer {
             let f = &self.frames[slot];
             let (cmd, done, acquired) = (f.cmd, f.done, f.acquired);
             d.wait_for_fences(&[done], true, u64::MAX).map_err(vk_err("waiting for the GPU"))?;
+            if f.timed {
+                let mut ticks = [0u64; 2];
+                if d.get_query_pool_results(f.timer, 0, &mut ticks, vk::QueryResultFlags::TYPE_64).is_ok() {
+                    self.gpu_ms = ticks[1].wrapping_sub(ticks[0]) as f32 * self.gpu.tick * 1e-6;
+                }
+            }
 
             let mut index = 0;
             if let Some(Output::Window(w)) = &self.output {
@@ -343,9 +407,19 @@ impl Renderer {
             d.reset_command_pool(self.frames[slot].pool, Default::default()).map_err(vk_err("commands"))?;
             let begin = vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
             d.begin_command_buffer(cmd, &begin).map_err(vk_err("commands"))?;
+            let timer = self.frames[slot].timer;
+            let timed = self.gpu.tick > 0.0;
+            if timed {
+                d.cmd_reset_query_pool(cmd, timer, 0, 2);
+                d.cmd_write_timestamp2(cmd, vk::PipelineStageFlags2::TOP_OF_PIPE, timer, 0);
+            }
             self.upload(cmd, slot);
             let draws = self.prepare(view, slot);
-            self.record(cmd, slot, index as usize, draws);
+            self.record(cmd, slot, index as usize, view.style, &draws);
+            if timed {
+                d.cmd_write_timestamp2(cmd, vk::PipelineStageFlags2::BOTTOM_OF_PIPE, timer, 1);
+            }
+            self.frames[slot].timed = timed;
             d.end_command_buffer(cmd).map_err(vk_err("commands"))?;
 
             let cmds = [vk::CommandBufferSubmitInfo::default().command_buffer(cmd)];
@@ -405,7 +479,7 @@ impl Renderer {
             if let Some(old) = self.targets.take() {
                 old.destroy(&mut self.gpu);
             }
-            self.targets = Some(Targets::new(&mut self.gpu, &self.pipelines, extent)?);
+            self.targets = Some(Targets::new(&mut self.gpu, &self.pipelines, self.shadow.as_ref().unwrap(), extent)?);
         }
         self.stale = false;
         Ok(true)
@@ -444,8 +518,8 @@ impl Renderer {
         d.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().memory_barriers(&barrier));
     }
 
-    /// Chooses what is visible and writes this frame's data. Returns the number of draws.
-    fn prepare(&mut self, view: &View, slot: usize) -> u32 {
+    /// Chooses what each pass draws and writes this frame's data.
+    fn prepare(&mut self, view: &View, slot: usize) -> DrawList {
         let extent = self.targets.as_ref().unwrap().extent;
         let aspect = extent.width as f32 / extent.height as f32;
         let tan_y = (view.fov_y * 0.5).tan();
@@ -453,49 +527,104 @@ impl Renderer {
         let forward = view.forward.normalize();
         let right = forward.cross(Vec3::Y).normalize();
         let up = right.cross(forward);
+        let style = view.style as usize;
 
-        // Inward-facing planes of the view. They all pass through the camera, which is the origin.
-        let planes = [forward * tan_x - right, forward * tan_x + right, forward * tan_y - up, forward * tan_y + up];
-
-        let mut visible: Vec<(f32, Vec3, &ChunkId, &Loaded)> = self
+        struct Near<'a> {
+            distance: f32,
+            origin: Vec3,
+            mid: Vec3,
+            half: Vec3,
+            tier: usize,
+            chunk: &'a Loaded,
+        }
+        let mut near: Vec<Near> = self
             .chunks
             .iter()
-            .filter(|(_, c)| c.ready)
-            .filter_map(|(id, c)| {
+            .filter(|((s, _), c)| *s == view.style && c.ready)
+            .filter_map(|((_, id), chunk)| {
                 // The one place where world positions become f32: after subtracting the camera.
-                let origin = (c.origin - view.position).as_vec3();
-                let (lo, hi) = (origin + c.min, origin + c.max);
-                let (mid, half) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
+                let origin = (chunk.origin - view.position).as_vec3();
+                let (lo, hi) = (origin + chunk.min, origin + chunk.max);
                 let distance = Vec3::ZERO.clamp(lo, hi).length();
-                let seen = distance < TIERS[id.tier as usize].radius as f32
-                    && planes.iter().all(|p| mid.dot(*p) + half.dot(p.abs()) > 0.0);
-                seen.then_some((distance, origin, id, c))
+                let tier = id.tier as usize;
+                let (mid, half) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
+                (distance < TIERS[tier].radius as f32).then_some(Near { distance, origin, mid, half, tier, chunk })
             })
             .collect();
         // Nearest first, so that hidden surfaces are rejected before they are shaded.
-        visible.sort_by(|a, b| a.0.total_cmp(&b.0));
+        near.sort_by(|a, b| a.distance.total_cmp(&b.distance));
 
-        let mut draws = Vec::new();
-        let mut indirect = Vec::new();
-        let mut stats = Stats::default();
-        'all: for (distance, origin, id, c) in visible {
-            let tier = id.tier as usize;
-            for (shape, range) in c.ranges.iter().enumerate().filter(|(_, r)| !r.is_empty()) {
-                if draws.len() == MAX_DRAWS {
-                    break 'all;
+        let (shapes, glass) = (&self.shapes[style], self.glass[style]);
+        let mut draws: Vec<DrawData> = Vec::new();
+        let mut indirect: Vec<Indirect> = Vec::new();
+        let mut stats = Stats { gpu_ms: self.gpu_ms, ..Stats::default() };
+        let mut pass = |seen: &dyn Fn(&Near) -> bool, wanted: &dyn Fn(usize) -> bool, far: bool| -> DrawRange {
+            let start = draws.len() as u32;
+            for n in near.iter().filter(|n| seen(n)) {
+                let meshes = if far || n.distance > FAR_SHAPES[n.tier] { &shapes.far } else { &shapes.near };
+                for (shape, range) in n.chunk.ranges.iter().enumerate() {
+                    if range.is_empty() || !wanted(shape) || draws.len() == MAX_DRAWS {
+                        continue;
+                    }
+                    let mesh = &meshes[shape];
+                    draws.push(DrawData { origin: n.origin.into(), radius: TIERS[n.tier].radius as f32 });
+                    indirect.push(Indirect {
+                        index_count: mesh.len() as u32,
+                        instance_count: range.len() as u32,
+                        first_index: mesh.start,
+                        vertex_offset: 0,
+                        first_instance: n.chunk.start + range.start,
+                    });
+                    stats.pieces += range.len();
+                    stats.triangles += range.len() * mesh.len() / 3;
                 }
-                let plain = shape == Shape::Block as usize && distance > PLAIN_BLOCKS[tier];
-                let mesh = if plain { &self.meshes.plain_block } else { &self.meshes.shapes[shape] };
-                draws.push(DrawData { origin: origin.into(), radius: TIERS[tier].radius as f32 });
-                indirect.push(Indirect {
-                    index_count: mesh.len() as u32,
-                    instance_count: range.len() as u32,
-                    first_index: mesh.start,
-                    vertex_offset: 0,
-                    first_instance: c.start + range.start,
-                });
-                stats.pieces += range.len();
-                stats.triangles += range.len() * mesh.len() / 3;
+            }
+            start..draws.len() as u32
+        };
+
+        // Inward-facing planes of the view. They all pass through the camera, which is the origin.
+        let planes = [forward * tan_x - right, forward * tan_x + right, forward * tan_y - up, forward * tan_y + up];
+        let in_view = |n: &Near| planes.iter().all(|p| n.mid.dot(*p) + n.half.dot(p.abs()) > 0.0);
+        let is_glass = |shape: usize| glass.iter().any(|g| g.0 as usize == shape);
+        let mut list = DrawList {
+            opaque: pass(&in_view, &|s| !is_glass(s), false),
+            glass: pass(&in_view, &is_glass, false),
+            shadows: Vec::new(),
+        };
+
+        let sun = self.suns[style];
+        let mut shadow_proj = [Mat4::IDENTITY; CASCADES];
+        let mut shadow_texel = [0.0; CASCADES];
+        if let Some(sun) = sun {
+            let side = sun.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);
+            let top = side.cross(sun);
+            for (i, radius) in CASCADE_RADIUS.into_iter().enumerate() {
+                let texel = 2.0 * radius / SHADOW_SIZE as f32;
+                // Cover mostly what is ahead, in whole texels of the world, so that shadow edges
+                // stay put while the camera moves.
+                let centre = forward * radius * 0.6;
+                let snap = |axis: Vec3| {
+                    let at = view.position.dot(axis.as_dvec3()) + centre.dot(axis) as f64;
+                    let texel = texel as f64;
+                    centre.dot(axis) - (at - (at / texel).floor() * texel) as f32
+                };
+                let (x, y) = (snap(side), snap(top));
+                shadow_texel[i] = texel;
+                // Written as rows: across, up, and away from the sun.
+                shadow_proj[i] = Mat4::from_cols(
+                    (side / radius).extend(-x / radius),
+                    (top / radius).extend(-y / radius),
+                    (-sun / (2.0 * SUN_RANGE)).extend(0.5),
+                    Vec4::W,
+                )
+                .transpose();
+                let in_light = |n: &Near| {
+                    let over = |axis: Vec3, at: f32| (n.mid.dot(axis) - at).abs() < radius + n.half.dot(axis.abs());
+                    // Details are smaller than a texel in the wide cascades.
+                    n.tier + i <= CASCADES - 1 && over(side, x) && over(top, y)
+                };
+                // Glass casts no shadow.
+                list.shadows.push(pass(&in_light, &|s| !is_glass(s), i > 0));
             }
         }
         stats.draws = draws.len();
@@ -521,112 +650,150 @@ impl Renderer {
             vertices: self.vertices.as_ref().unwrap().address,
             instances: self.instances.as_ref().unwrap().address,
             draws: f.draws.address,
+            sun: sun.unwrap_or(Vec3::Y).into(),
+            has_sun: sun.is_some() as u32 as f32,
+            shadow_texel,
+            shadow_proj: shadow_proj.map(|m| m.to_cols_array()),
         };
         f.data.mapped()[..size_of::<FrameData>()].copy_from_slice(bytemuck::bytes_of(&data));
         let bytes: &[u8] = bytemuck::cast_slice(&draws);
         f.draws.mapped()[..bytes.len()].copy_from_slice(bytes);
         let bytes: &[u8] = bytemuck::cast_slice(&indirect);
         f.indirect.mapped()[..bytes.len()].copy_from_slice(bytes);
-        draws.len() as u32
+        list
     }
 
-    unsafe fn record(&mut self, cmd: vk::CommandBuffer, slot: usize, index: usize, draws: u32) {
+    unsafe fn record(&mut self, cmd: vk::CommandBuffer, slot: usize, index: usize, style: Style, draws: &DrawList) {
         use vk::{AccessFlags2 as A, ImageLayout as L, PipelineStageFlags2 as S};
+        const COLOR: vk::ImageAspectFlags = vk::ImageAspectFlags::COLOR;
+        const DEPTH: vk::ImageAspectFlags = vk::ImageAspectFlags::DEPTH;
         let d = &self.gpu.device;
         let t = self.targets.as_ref().unwrap();
         let p = &self.pipelines;
+        let look = &p.styles[style as usize];
+        let shadow = self.shadow.as_ref().unwrap();
         let f = &self.frames[slot];
-
-        let color = |img: &Image, view: vk::ImageView| (img.raw, view);
-        // Attachments. Earlier contents are never needed, but the previous frame may still be
-        // reading them, so wait for it.
-        let mut start = Vec::new();
-        for i in [&t.color_ms, &t.normal_ms, &t.color, &t.normal] {
-            start.push(barrier(
-                i.raw,
-                vk::ImageAspectFlags::COLOR,
-                (S::FRAGMENT_SHADER | S::COLOR_ATTACHMENT_OUTPUT, A::COLOR_ATTACHMENT_WRITE, L::UNDEFINED),
-                (S::COLOR_ATTACHMENT_OUTPUT, A::COLOR_ATTACHMENT_WRITE | A::COLOR_ATTACHMENT_READ, L::ATTACHMENT_OPTIMAL),
-            ));
-        }
-        let depth_stages = S::EARLY_FRAGMENT_TESTS | S::LATE_FRAGMENT_TESTS;
-        for i in [&t.depth_ms, &t.depth] {
-            start.push(barrier(
-                i.raw,
-                vk::ImageAspectFlags::DEPTH,
-                (
-                    S::FRAGMENT_SHADER | S::COLOR_ATTACHMENT_OUTPUT | depth_stages,
-                    A::DEPTH_STENCIL_ATTACHMENT_WRITE | A::COLOR_ATTACHMENT_WRITE,
-                    L::UNDEFINED,
-                ),
-                // A resolve writes depth in the colour output stage.
-                (
-                    depth_stages | S::COLOR_ATTACHMENT_OUTPUT,
-                    A::DEPTH_STENCIL_ATTACHMENT_READ | A::DEPTH_STENCIL_ATTACHMENT_WRITE | A::COLOR_ATTACHMENT_WRITE,
-                    L::ATTACHMENT_OPTIMAL,
-                ),
-            ));
-        }
-        d.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().image_memory_barriers(&start));
-
-        let resolved = |(_, ms): (vk::Image, vk::ImageView), to: &Image, mode| {
-            vk::RenderingAttachmentInfo::default()
-                .image_view(ms)
-                .image_layout(L::ATTACHMENT_OPTIMAL)
-                .resolve_mode(mode)
-                .resolve_image_view(to.view)
-                .resolve_image_layout(L::ATTACHMENT_OPTIMAL)
-                .load_op(vk::AttachmentLoadOp::CLEAR)
-                .store_op(vk::AttachmentStoreOp::DONT_CARE)
+        let graphics = vk::PipelineBindPoint::GRAPHICS;
+        let barriers = |b: &[vk::ImageMemoryBarrier2]| {
+            d.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().image_memory_barriers(b));
         };
-        // Clear values are all zero: black, no normal, and infinitely far away.
-        let colors = [
-            resolved(color(&t.color_ms, t.color_ms.view), &t.color, vk::ResolveModeFlags::AVERAGE),
-            resolved(color(&t.normal_ms, t.normal_ms.view), &t.normal, vk::ResolveModeFlags::AVERAGE),
-        ];
-        let depth = resolved(color(&t.depth_ms, t.depth_ms.view), &t.depth, vk::ResolveModeFlags::SAMPLE_ZERO);
+
+        // How images are used. A depth resolve happens in the colour output stage, so depth images
+        // always name both.
+        let depth_stages = S::EARLY_FRAGMENT_TESTS | S::LATE_FRAGMENT_TESTS | S::COLOR_ATTACHMENT_OUTPUT;
+        let depth_writes = A::DEPTH_STENCIL_ATTACHMENT_WRITE | A::COLOR_ATTACHMENT_WRITE;
+        let read: Use = (S::FRAGMENT_SHADER, A::SHADER_SAMPLED_READ, L::READ_ONLY_OPTIMAL);
+        let written: Use = (S::COLOR_ATTACHMENT_OUTPUT, A::COLOR_ATTACHMENT_WRITE, L::ATTACHMENT_OPTIMAL);
+        let depth_written: Use = (depth_stages, depth_writes, L::ATTACHMENT_OPTIMAL);
+        // Earlier contents are never needed, but the previous frame may still be reading them.
+        let old_color: Use = (S::FRAGMENT_SHADER | written.0, written.1, L::UNDEFINED);
+        let old_depth: Use = (S::FRAGMENT_SHADER | depth_stages, depth_writes, L::UNDEFINED);
+        let to_color: Use = (written.0, written.1 | A::COLOR_ATTACHMENT_READ, L::ATTACHMENT_OPTIMAL);
+        let to_depth: Use = (depth_stages, depth_writes | A::DEPTH_STENCIL_ATTACHMENT_READ, L::ATTACHMENT_OPTIMAL);
+
+        let scene = |pipeline: vk::Pipeline, camera: usize, range: &DrawRange| {
+            if range.is_empty() {
+                return;
+            }
+            let stride = size_of::<Indirect>() as u32;
+            push(d, cmd, p, f.data.address, [camera as f32, range.start as f32]);
+            d.cmd_bind_pipeline(cmd, graphics, pipeline);
+            d.cmd_bind_index_buffer(cmd, self.indices.as_ref().unwrap().raw, 0, vk::IndexType::UINT32);
+            d.cmd_draw_indexed_indirect(
+                cmd,
+                f.indirect.raw,
+                range.start as u64 * stride as u64,
+                range.len() as u32,
+                stride,
+            );
+        };
+        d.cmd_bind_descriptor_sets(cmd, graphics, p.layout, 0, &[t.glass_set], &[]);
+
+        if !draws.shadows.is_empty() {
+            barriers(&[barrier(shadow.image.raw, DEPTH, old_depth, to_depth)]);
+            let area = vk::Rect2D { offset: vk::Offset2D::default(), extent: shadow.image.extent };
+            for (i, range) in draws.shadows.iter().enumerate() {
+                let depth = vk::RenderingAttachmentInfo::default()
+                    .image_view(shadow.layers[i])
+                    .image_layout(L::ATTACHMENT_OPTIMAL)
+                    .load_op(vk::AttachmentLoadOp::CLEAR)
+                    .store_op(vk::AttachmentStoreOp::STORE)
+                    .clear_value(vk::ClearValue {
+                        depth_stencil: vk::ClearDepthStencilValue { depth: 1.0, stencil: 0 },
+                    });
+                let info = vk::RenderingInfo::default().render_area(area).layer_count(1).depth_attachment(&depth);
+                d.cmd_begin_rendering(cmd, &info);
+                d.cmd_set_viewport(cmd, 0, &[viewport(area.extent, false)]);
+                d.cmd_set_scissor(cmd, 0, &[area]);
+                scene(p.shadow, i + 1, range);
+                d.cmd_end_rendering(cmd);
+            }
+            barriers(&[barrier(shadow.image.raw, DEPTH, depth_written, read)]);
+        }
+
+        barriers(&[
+            barrier(t.color_ms.raw, COLOR, old_color, to_color),
+            barrier(t.normal_ms.raw, COLOR, old_color, to_color),
+            barrier(t.color.raw, COLOR, old_color, to_color),
+            barrier(t.normal.raw, COLOR, old_color, to_color),
+            barrier(t.depth_ms.raw, DEPTH, old_depth, to_depth),
+            barrier(t.depth.raw, DEPTH, old_depth, to_depth),
+        ]);
         let area = vk::Rect2D { offset: vk::Offset2D::default(), extent: t.extent };
-        d.cmd_begin_rendering(
-            cmd,
-            &vk::RenderingInfo::default()
+        // Draws to the multisampled images, then averages them into plain ones. Clear values are
+        // all zero: black, no normal, and infinitely far away.
+        let draw = |pipeline, range: &DrawRange, color: &Image, depth: &Image, first: bool, last: bool| {
+            let attachment = |from: &Image, to: &Image, mode| {
+                vk::RenderingAttachmentInfo::default()
+                    .image_view(from.view)
+                    .image_layout(L::ATTACHMENT_OPTIMAL)
+                    .resolve_mode(mode)
+                    .resolve_image_view(to.view)
+                    .resolve_image_layout(L::ATTACHMENT_OPTIMAL)
+                    .load_op(if first { vk::AttachmentLoadOp::CLEAR } else { vk::AttachmentLoadOp::LOAD })
+                    .store_op(if last { vk::AttachmentStoreOp::DONT_CARE } else { vk::AttachmentStoreOp::STORE })
+            };
+            let colors = [
+                attachment(&t.color_ms, color, vk::ResolveModeFlags::AVERAGE),
+                attachment(&t.normal_ms, &t.normal, vk::ResolveModeFlags::AVERAGE),
+            ];
+            let depth = attachment(&t.depth_ms, depth, vk::ResolveModeFlags::SAMPLE_ZERO);
+            let info = vk::RenderingInfo::default()
                 .render_area(area)
                 .layer_count(1)
                 .color_attachments(&colors)
-                .depth_attachment(&depth),
-        );
-        // A negative height turns Vulkan's downward Y the right way up.
-        let (w, h) = (t.extent.width as f32, t.extent.height as f32);
-        d.cmd_set_viewport(
-            cmd,
-            0,
-            &[vk::Viewport { x: 0.0, y: h, width: w, height: -h, min_depth: 0.0, max_depth: 1.0 }],
-        );
-        d.cmd_set_scissor(cmd, 0, &[area]);
-        push(d, cmd, p, f.data.address, 0.0);
-        if draws > 0 {
-            d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, p.scene);
-            d.cmd_bind_index_buffer(cmd, self.indices.as_ref().unwrap().raw, 0, vk::IndexType::UINT32);
-            d.cmd_draw_indexed_indirect(cmd, f.indirect.raw, 0, draws, size_of::<Indirect>() as u32);
+                .depth_attachment(&depth);
+            d.cmd_begin_rendering(cmd, &info);
+            d.cmd_set_viewport(cmd, 0, &[viewport(area.extent, true)]);
+            d.cmd_set_scissor(cmd, 0, &[area]);
+            scene(pipeline, 0, range);
+            d.cmd_end_rendering(cmd);
+        };
+        match look.glass {
+            None => draw(look.surface, &draws.opaque, &t.color, &t.depth, true, true),
+            Some(glass) => {
+                // Glass is drawn second and looks through at a copy of everything opaque.
+                barriers(&[
+                    barrier(t.behind_color.raw, COLOR, old_color, to_color),
+                    barrier(t.behind_depth.raw, DEPTH, old_depth, to_depth),
+                ]);
+                draw(look.surface, &draws.opaque, &t.behind_color, &t.behind_depth, true, false);
+                barriers(&[
+                    barrier(t.behind_color.raw, COLOR, written, read),
+                    barrier(t.behind_depth.raw, DEPTH, depth_written, read),
+                    barrier(t.color_ms.raw, COLOR, written, to_color),
+                    barrier(t.normal_ms.raw, COLOR, written, to_color),
+                    barrier(t.normal.raw, COLOR, written, to_color),
+                    barrier(t.depth_ms.raw, DEPTH, depth_written, to_depth),
+                ]);
+                draw(glass, &draws.glass, &t.color, &t.depth, false, true);
+            }
         }
-        d.cmd_end_rendering(cmd);
-
-        let read = (S::FRAGMENT_SHADER, A::SHADER_SAMPLED_READ, L::READ_ONLY_OPTIMAL);
-        let written = (S::COLOR_ATTACHMENT_OUTPUT, A::COLOR_ATTACHMENT_WRITE, L::ATTACHMENT_OPTIMAL);
-        let after = [
-            barrier(t.color.raw, vk::ImageAspectFlags::COLOR, written, read),
-            barrier(t.normal.raw, vk::ImageAspectFlags::COLOR, written, read),
-            barrier(
-                t.depth.raw,
-                vk::ImageAspectFlags::DEPTH,
-                (
-                    depth_stages | S::COLOR_ATTACHMENT_OUTPUT,
-                    A::DEPTH_STENCIL_ATTACHMENT_WRITE | A::COLOR_ATTACHMENT_WRITE,
-                    L::ATTACHMENT_OPTIMAL,
-                ),
-                read,
-            ),
-        ];
-        d.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().image_memory_barriers(&after));
+        barriers(&[
+            barrier(t.color.raw, COLOR, written, read),
+            barrier(t.normal.raw, COLOR, written, read),
+            barrier(t.depth.raw, DEPTH, depth_written, read),
+        ]);
 
         let pass = |pipeline, set, target: (vk::Image, vk::ImageView, vk::Extent2D), add: bool, param: f32| {
             let from = if add {
@@ -651,19 +818,11 @@ impl Renderer {
                 cmd,
                 &vk::RenderingInfo::default().render_area(area).layer_count(1).color_attachments(&attachment),
             );
-            let viewport = vk::Viewport {
-                x: 0.0,
-                y: 0.0,
-                width: target.2.width as f32,
-                height: target.2.height as f32,
-                min_depth: 0.0,
-                max_depth: 1.0,
-            };
-            d.cmd_set_viewport(cmd, 0, &[viewport]);
+            d.cmd_set_viewport(cmd, 0, &[viewport(target.2, false)]);
             d.cmd_set_scissor(cmd, 0, &[area]);
             d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
             d.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::GRAPHICS, p.layout, 0, &[set], &[]);
-            push(d, cmd, p, f.data.address, param);
+            push(d, cmd, p, f.data.address, [param, 0.0]);
             d.cmd_draw(cmd, 3, 1, 0, 0);
             d.cmd_end_rendering(cmd);
         };
@@ -688,7 +847,7 @@ impl Renderer {
         match self.output.as_ref().unwrap() {
             Output::Window(w) => {
                 let image = w.images[index];
-                pass(p.composite, t.composite_set, (image, w.views[index], w.extent), false, 0.0);
+                pass(look.air, t.composite_set, (image, w.views[index], w.extent), false, 0.0);
                 let b = [barrier(
                     image,
                     vk::ImageAspectFlags::COLOR,
@@ -698,7 +857,7 @@ impl Renderer {
                 d.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().image_memory_barriers(&b));
             }
             Output::Offscreen { image, readback } => {
-                pass(p.composite, t.composite_set, of(image), false, 0.0);
+                pass(look.air, t.composite_set, of(image), false, 0.0);
                 let b = [barrier(
                     image.raw,
                     vk::ImageAspectFlags::COLOR,
@@ -732,6 +891,9 @@ impl Drop for Renderer {
         if let Some(t) = self.targets.take() {
             t.destroy(&mut self.gpu);
         }
+        if let Some(s) = self.shadow.take() {
+            s.destroy(&mut self.gpu);
+        }
         match self.output.take() {
             Some(Output::Window(mut w)) => w.destroy(&self.gpu),
             Some(Output::Offscreen { image, readback }) => {
@@ -746,6 +908,7 @@ impl Drop for Renderer {
                 self.gpu.device.destroy_command_pool(f.pool, None);
                 self.gpu.device.destroy_fence(f.done, None);
                 self.gpu.device.destroy_semaphore(f.acquired, None);
+                self.gpu.device.destroy_query_pool(f.timer, None);
             }
             for b in [f.data, f.draws, f.indirect, f.staging] {
                 self.gpu.free_buffer(b);
@@ -772,9 +935,16 @@ fn barrier(image: vk::Image, aspect: vk::ImageAspectFlags, from: Use, to: Use) -
         .new_layout(to.2)
 }
 
-unsafe fn push(d: &ash::Device, cmd: vk::CommandBuffer, p: &Pipelines, frame: u64, param: f32) {
+/// Covers a whole image. Flipped, it turns Vulkan's downward Y the right way up.
+fn viewport(e: vk::Extent2D, flip: bool) -> vk::Viewport {
+    let (width, h) = (e.width as f32, e.height as f32);
+    let (y, height) = if flip { (h, -h) } else { (0.0, h) };
+    vk::Viewport { x: 0.0, y, width, height, min_depth: 0.0, max_depth: 1.0 }
+}
+
+unsafe fn push(d: &ash::Device, cmd: vk::CommandBuffer, p: &Pipelines, frame: u64, params: [f32; 2]) {
     let mut bytes = [0u8; targets::PUSH_SIZE as usize];
     bytes[..8].copy_from_slice(&frame.to_ne_bytes());
-    bytes[8..12].copy_from_slice(&param.to_ne_bytes());
+    bytes[8..16].copy_from_slice(bytemuck::bytes_of(&params));
     d.cmd_push_constants(cmd, p.layout, PUSH_STAGES, 0, &bytes);
 }

@@ -15,7 +15,7 @@ vec3 rotate(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.
 void main() {
     Vertex v = F.vertices.at[gl_VertexIndex];
     Instance inst = F.instances.at[gl_InstanceIndex];
-    Draw draw = F.draws.at[gl_DrawID];
+    Draw draw = F.draws.at[gl_DrawID + uint(push.params.y)];
     vec3 centre = draw.origin + inst.pos;
 
     // Near the limit of its tier a piece sinks into whatever it is attached to, so detail
@@ -35,5 +35,6 @@ void main() {
     outLocalNormal = normal;
     outHalf = inst.halfSize;
     outTag = inst.tag;
-    gl_Position = F.viewProj * vec4(outPos, 1.0);
+    int camera = int(push.params.x);
+    gl_Position = (camera == 0 ? F.viewProj : F.shadowProj[camera - 1]) * vec4(outPos, 1.0);
 }

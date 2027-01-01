@@ -2,13 +2,15 @@
 
 use crate::{camera::Camera, streamer::Streamer, window::EXPOSURE, window::FOV_Y};
 use cubit_render::{Renderer, View};
+use cubit_world::Style;
 use std::{fs::File, io::BufWriter, time::Duration};
 
-pub fn take(path: &str, (width, height): (u32, u32), camera: Camera, lamp: bool) -> Result<(), String> {
+pub fn take(path: &str, (width, height): (u32, u32), camera: Camera, style: Style, lamp: bool) -> Result<(), String> {
     let mut renderer = Renderer::offscreen(width, height)?;
-    let mut streamer = Streamer::new();
+    let mut streamer = Streamer::new(style);
     // Look away while loading, so that waiting for uploads costs almost nothing to draw.
     let away = View {
+        style,
         position: camera.position + glam::DVec3::Y * 1.0e7,
         forward: glam::Vec3::new(0.01, 1.0, 0.0),
         fov_y: 0.1,

@@ -22,6 +22,8 @@ pub struct Gpu {
     pub family: u32,
     pub physical: vk::PhysicalDevice,
     pub name: String,
+    /// Nanoseconds per timestamp tick, or 0 if this queue cannot measure time.
+    pub tick: f32,
     pub surface: vk::SurfaceKHR,
     pub surface_fn: khr::surface::Instance,
     debug: Option<(ext::debug_utils::Instance, vk::DebugUtilsMessengerEXT)>,
@@ -148,6 +150,10 @@ impl Gpu {
                 .map_err(vk_err("creating the Vulkan device"))?;
             let queue = device.get_device_queue(family, 0);
 
+            let timed = instance.get_physical_device_queue_family_properties(physical)[family as usize];
+            let limits = instance.get_physical_device_properties(physical).limits;
+            let tick = if timed.timestamp_valid_bits == 0 { 0.0 } else { limits.timestamp_period };
+
             let allocator = Allocator::new(&AllocatorCreateDesc {
                 instance: instance.clone(),
                 device: device.clone(),
@@ -165,6 +171,7 @@ impl Gpu {
                 family,
                 physical,
                 name,
+                tick,
                 surface,
                 surface_fn,
                 debug,
@@ -199,6 +206,18 @@ impl Gpu {
         samples: vk::SampleCountFlags,
         usage: vk::ImageUsageFlags,
     ) -> Fallible<Image> {
+        self.image_array(label, format, extent, samples, usage, 1)
+    }
+
+    pub fn image_array(
+        &mut self,
+        label: &str,
+        format: vk::Format,
+        extent: vk::Extent2D,
+        samples: vk::SampleCountFlags,
+        usage: vk::ImageUsageFlags,
+        layers: u32,
+    ) -> Fallible<Image> {
         // SAFETY: as for `buffer`.
         unsafe {
             let info = vk::ImageCreateInfo::default()
@@ -206,7 +225,7 @@ impl Gpu {
                 .format(format)
                 .extent(vk::Extent3D { width: extent.width, height: extent.height, depth: 1 })
                 .mip_levels(1)
-                .array_layers(1)
+                .array_layers(layers)
                 .samples(samples)
                 .tiling(vk::ImageTiling::OPTIMAL)
                 .usage(usage);
@@ -216,17 +235,30 @@ impl Gpu {
             self.device
                 .bind_image_memory(raw, allocation.memory(), allocation.offset())
                 .map_err(vk_err(label))?;
-            let view = self.view(raw, format)?;
+            let view = if layers == 1 { self.view(raw, format)? } else { self.array_view(raw, format, 0, layers, true)? };
             Ok(Image { raw, view, format, extent, allocation })
         }
     }
 
     pub fn view(&self, image: vk::Image, format: vk::Format) -> Fallible<vk::ImageView> {
+        self.array_view(image, format, 0, 1, false)
+    }
+
+    pub fn array_view(
+        &self,
+        image: vk::Image,
+        format: vk::Format,
+        first: u32,
+        count: u32,
+        array: bool,
+    ) -> Fallible<vk::ImageView> {
+        let kind = if array { vk::ImageViewType::TYPE_2D_ARRAY } else { vk::ImageViewType::TYPE_2D };
+        let range = whole(aspect_of(format)).base_array_layer(first).layer_count(count);
         let info = vk::ImageViewCreateInfo::default()
             .image(image)
-            .view_type(vk::ImageViewType::TYPE_2D)
+            .view_type(kind)
             .format(format)
-            .subresource_range(whole(aspect_of(format)));
+            .subresource_range(range);
         // SAFETY: `image` is alive and was created with `format`.
         unsafe { self.device.create_image_view(&info, None) }.map_err(vk_err("image view"))
     }
@@ -368,5 +400,5 @@ pub fn aspect_of(format: vk::Format) -> vk::ImageAspectFlags {
 }
 
 pub fn whole(aspect: vk::ImageAspectFlags) -> vk::ImageSubresourceRange {
-    vk::ImageSubresourceRange { aspect_mask: aspect, base_mip_level: 0, level_count: 1, base_array_layer: 0, layer_count: 1 }
+    vk::ImageSubresourceRange { aspect_mask: aspect, base_mip_level: 0, level_count: 1, base_array_layer: 0, layer_count: vk::REMAINING_ARRAY_LAYERS }
 }

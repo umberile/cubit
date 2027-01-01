@@ -1,8 +1,8 @@
 //! Splitting the city into chunks, and deciding which ones to have in memory.
 
-use crate::facade::build_cell;
 use crate::measure::{cell_origin, CELL, STADION};
 use crate::piece::{Piece, Shape};
+use crate::styles::Style;
 use glam::{DVec3, IVec3, Vec3};
 use std::ops::Range;
 
@@ -56,7 +56,7 @@ pub struct ChunkGeometry {
     pub max: Vec3,
 }
 
-pub fn generate(id: ChunkId) -> ChunkGeometry {
+pub fn generate(style: Style, id: ChunkId) -> ChunkGeometry {
     let n = TIERS[id.tier as usize].cells;
     let first = id.first_cell();
     let mut pieces = Vec::new();
@@ -64,7 +64,7 @@ pub fn generate(id: ChunkId) -> ChunkGeometry {
         for z in 0..n {
             for x in 0..n {
                 let c = IVec3::new(x, y, z);
-                build_cell(first + c, id.tier, c.as_vec3() * CELL, &mut pieces);
+                style.build_cell(first + c, id.tier, c.as_vec3() * CELL, &mut pieces);
             }
         }
     }
@@ -75,7 +75,7 @@ pub fn generate(id: ChunkId) -> ChunkGeometry {
         let e = p.extent();
         g.min = g.min.min(p.pos - e);
         g.max = g.max.max(p.pos + e);
-        let r = &mut g.ranges[p.shape as usize];
+        let r = &mut g.ranges[p.shape.0 as usize];
         if r.start == r.end {
             r.start = i as u32;
         }
