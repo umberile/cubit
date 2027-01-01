@@ -1,4 +1,4 @@
-// What the last pass of Engraving and of Illumination have in common. Include after shadow.glsl.
+// What the last pass of Engraving is made of. Include after shadow.glsl.
 
 layout(set = 0, binding = 0) uniform sampler2D colorTex;
 layout(set = 0, binding = 1) uniform sampler2D depthTex;
@@ -15,6 +15,23 @@ float depthAt(ivec2 at) {
 vec3 normalAt(ivec2 at) {
     return texelFetch(normalTex, clamp(at, ivec2(0), textureSize(normalTex, 0) - 1), 0).xyz * 2.0 - 1.0;
 }
+
+#ifdef REFINED
+// How light a surface is over a few pixels around here. Far away, where a window is a few pixels
+// wide, this is what lets a wall be one tone.
+float lightAround(ivec2 at, float depth, float here) {
+    ivec2 limit = textureSize(colorTex, 0) - 1;
+    float sum = here, weight = 1.0;
+    for (int i = 0; i < 12; i++) {
+        float turn = float(i) * 2.39996, r = F.size.y / 110.0 * sqrt((float(i) + 0.5) / 12.0);
+        ivec2 q = clamp(at + ivec2(round(vec2(cos(turn), sin(turn)) * r)), ivec2(0), limit);
+        float w = max(0.0, 1.0 - 9.0 * abs(texelFetch(depthTex, q, 0).r - depth) / max(depth, 1e-9));
+        sum += min(texelFetch(colorTex, q, 0).r, 1.5) * w;
+        weight += w;
+    }
+    return sum / weight;
+}
+#endif
 
 float occlusionAt(ivec2 at, float depth) {
     // Averages exactly one period of the noise, without crossing edges.
@@ -48,15 +65,13 @@ float beams(vec3 dir, float dist) {
     return sum / 3600.0;
 }
 
-// How much depth or direction has to change before it is drawn as an edge. Between lines a broken
-// contour goes unnoticed, but on plain wash it does not, so Illumination draws only the clear ones.
-#ifdef ILLUMINATED
-const float CONTOUR_FROM = 0.030, CREASE_FROM = 0.34;
+// A hand-inked contour where surfaces part or meet.
+#ifdef REFINED
+const float CREASE_END = 1800.0;   // metres; beyond, only silhouettes are drawn
 #else
-const float CONTOUR_FROM = 0.015, CREASE_FROM = 0.15;
+const float CREASE_END = 3000.0;
 #endif
 
-// A hand-inked contour where surfaces part or meet.
 struct Outline {
     float contour;   // 0 to 1
     float reach;     // distance of the nearest surface around here
@@ -76,19 +91,14 @@ Outline outlineAt(ivec2 at, float depth, vec3 dir, float light) {
         hidden = max(hidden, max(depthAt(at + WAYS[i] * r * 3), depthAt(at - WAYS[i] * r * 3)));
         // At a crease one side still agrees. Where neither does, the steps are finer than a pixel.
         float turnP = 1.0 - dot(normalAt(at + WAYS[i] * r), n), turnQ = 1.0 - dot(normalAt(at - WAYS[i] * r), n);
-#ifdef ILLUMINATED
-        // Seen from both sides, because on plain wash a line with gaps would show.
-        crease = max(crease, max(turnP, turnQ) - min(turnP, turnQ) * 3.0);
-#else
         crease = max(crease, turnP - turnQ * 3.0);
-#endif
     }
     // An outline belongs to the nearer of the two things it parts, and thins with distance: first
     // only its outer half is left, then that goes too.
     float reach = F.near / max(before, 1e-9);
     float outer = before > depth * 1.02 ? 1.0 : smoothstep(700.0, 150.0, reach);
-    float contour = smoothstep(CONTOUR_FROM, CONTOUR_FROM + 0.03, step * max(abs(dot(n, dir)), 0.1)) * outer;
-    contour = max(contour, 0.8 * smoothstep(CREASE_FROM, CREASE_FROM + 0.35, crease) * smoothstep(1.1, 0.75, light) * smoothstep(3000.0, 300.0, reach));
+    float contour = smoothstep(0.015, 0.045, step * max(abs(dot(n, dir)), 0.1)) * outer;
+    contour = max(contour, 0.8 * smoothstep(0.15, 0.5, crease) * smoothstep(1.1, 0.75, light) * smoothstep(CREASE_END, CREASE_END * 0.1, reach));
     return Outline(contour, reach, hidden);
 }
 

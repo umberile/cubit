@@ -3,12 +3,23 @@
 // with fog, shafts and occlusion, and turns darkness into line width. That way every tone in the
 // picture is made by lines, and nothing is ever plain grey.
 
-#ifndef LINES_ON_SCREEN
-#define LINES_ON_SCREEN 165.0
+// Distance between two lines in pixels.
+#ifdef REFINED
+// It depends on what is drawn. Monuments stay as dense as in the original until they are very far.
+// Walls open up sooner, and what you walk on is open everywhere.
+const float WALL = 0.0, PATH = 1.0, MONUMENT = 2.0;
+float gapScale = 1.0;
+void openLines(float kind, float dist) {
+    bool monument = kind == MONUMENT;
+    gapScale = mix(1.0, monument ? 1.25 : 1.5, smoothstep(monument ? 1100.0 : 500.0, monument ? 2600.0 : 1700.0, dist));
+    if (kind == PATH) gapScale = max(gapScale, 1.7);
+}
+// Lines are never closer than the eye can part on a small screen, and look the same on a large one.
+float lineGap() { return clamp(F.size.y / 165.0, 5.0, 20.0) * gapScale; }
+#else
+// The same at every distance from the camera.
+float lineGap() { return clamp(F.size.y / 165.0, 4.4, 14.0); }
 #endif
-
-// Distance between two lines in pixels, the same at every distance from the camera.
-float lineGap() { return clamp(F.size.y / LINES_ON_SCREEN, 4.4, 14.0); }
 
 vec2 hash22(vec2 p) {
     vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));

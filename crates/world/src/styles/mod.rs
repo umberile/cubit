@@ -19,8 +19,8 @@ pub enum Style {
     Engraving,
     Lattice,
     Ossuary,
-    /// The same city as `Engraving`, drawn with wash and gold leaf where that has only lines.
-    Illumination,
+    /// The same city as `Engraving`, with its lines placed so that it can be played in for hours.
+    Refined,
 }
 
 impl Style {
@@ -30,7 +30,7 @@ impl Style {
         Style::Engraving,
         Style::Lattice,
         Style::Ossuary,
-        Style::Illumination,
+        Style::Refined,
     ];
 
     pub fn name(self) -> &'static str {
@@ -40,7 +40,7 @@ impl Style {
             Style::Engraving => "Engraving",
             Style::Lattice => "Lattice",
             Style::Ossuary => "Ossuary",
-            Style::Illumination => "Illumination",
+            Style::Refined => "Refined Engraving",
         }
     }
 
@@ -53,7 +53,7 @@ impl Style {
         match self {
             Style::Basilica => basilica::build_cell(cell, tier, base, out),
             Style::Monolith => monolith::build_cell(cell, tier, base, out),
-            Style::Engraving | Style::Illumination => engraving::build_cell(cell, tier, base, out),
+            Style::Engraving | Style::Refined => engraving::build_cell(cell, tier, base, out),
             Style::Lattice => lattice::build_cell(cell, tier, base, out),
             Style::Ossuary => ossuary::build_cell(cell, tier, base, out),
         }

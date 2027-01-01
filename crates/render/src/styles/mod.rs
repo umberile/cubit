@@ -6,10 +6,10 @@ use glam::Vec3;
 
 mod basilica;
 mod engraving;
-mod illumination;
 mod lattice;
 mod monolith;
 mod ossuary;
+mod refined;
 
 /// Names a compiled shader: `spirv!("monolith_surface.frag")` is `shaders/monolith/surface.frag`.
 macro_rules! spirv {
@@ -45,6 +45,6 @@ pub fn look(style: Style) -> Look {
         Style::Engraving => engraving::look(),
         Style::Lattice => lattice::look(),
         Style::Ossuary => ossuary::look(),
-        Style::Illumination => illumination::look(),
+        Style::Refined => refined::look(),
     }
 }

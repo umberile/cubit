@@ -27,10 +27,8 @@ enum Material {
     Jasper = 5,
     Iron = 6,
     Timber = 7,
-    /// Bare paper, or a gold halo in Illumination.
+    /// Bare paper, or a gold halo in the refined version.
     Light = 8,
-    /// Gold leaf in Illumination. Engraving has no gold, and draws it as Ashlar.
-    Gilt = 9,
 }
 
 impl From<Material> for u8 {
@@ -178,7 +176,7 @@ fn buttress(f: &mut Frame, w: &Wall, tier: u8) {
     match tier {
         0 => {
             f.block(Rock, [-H, 0.0, (deep - RECESS) / 2.0], [wide, LAP, (deep + RECESS) / 2.0]);
-            f.block(Gilt, [0.0, H - 4.0, -8.0], [LAP, 4.0, 17.0 - step * 0.5]);
+            f.block(Ashlar, [0.0, H - 4.0, -8.0], [LAP, 4.0, 17.0 - step * 0.5]);
         }
         1 => {
             // Sloping shoulders where it steps back, and a figure under a canopy.
@@ -186,7 +184,7 @@ fn buttress(f: &mut Frame, w: &Wall, tier: u8) {
             f.put(ANGEL, Figure, [-H, -14.0, deep + 4.0], [10.0, 34.0, 8.0]);
             f.block(Ashlar, [-H, -52.0, deep + 3.0], [9.0, 4.0, 8.0]);
             f.block(Ashlar, [-H, 27.0, deep + 4.0], [10.0, 3.0, 9.0]);
-            f.put(Shape::CRYSTAL, Gilt, [-H, 44.0, deep + 4.0], [7.0, 16.0, 7.0]);
+            f.put(Shape::CRYSTAL, Ashlar, [-H, 44.0, deep + 4.0], [7.0, 16.0, 7.0]);
             // Corbels under the cornice.
             for i in 0..11 {
                 f.block(Ashlar, [-H + 25.0 + i as f32 * 13.5, H - 12.0, 5.0 - step * 0.5], [2.6, 4.5, 4.0]);
@@ -308,7 +306,7 @@ fn arcade(f: &mut Frame, w: &Wall, tier: u8) {
             // A second, finer order inside the first.
             for s in [-1.0, 1.0] {
                 f.put(Shape::COLUMN, Ashlar, [s * 61.0, H - 45.0, -4.0], [3.2, 2.0 * H - 45.0, 3.2]);
-                f.block(Gilt, [s * 61.0, 2.0 * H - 2.0, -4.0], [5.0, 3.0, 5.0]);
+                f.block(Ashlar, [s * 61.0, 2.0 * H - 2.0, -4.0], [5.0, 3.0, 5.0]);
             }
         }
         _ => {}
@@ -513,7 +511,7 @@ fn street(f: &mut Frame, crossing: bool, tier: u8) {
                     let x = middle - long + (i as f32 + 0.5) * long / 15.0;
                     f.block(Ashlar, [x, top + 1.1, z], [0.2, 0.9, 0.2]);
                 }
-                f.block(Gilt, [middle, top + 2.15, z], [long, 0.15, 0.4]);
+                f.block(Ashlar, [middle, top + 2.15, z], [long, 0.15, 0.4]);
             }
         }
     }
@@ -552,7 +550,7 @@ fn giants(f: &mut Frame, tier: u8, raised: bool) {
         match tier {
             0 => {
                 f.block(Rock, [0.0, foot - 12.0, z], [62.0, 12.0, 54.0]);
-                f.block(Gilt, [0.0, foot - 1.0, z], [67.0, 3.0, 59.0]);
+                f.block(Ashlar, [0.0, foot - 1.0, z], [67.0, 3.0, 59.0]);
                 f.put_rot(COLOSSUS, Figure, [4.0, foot + 284.0, z], [90.0, 284.0, 54.0], ALONG_NAVE);
                 f.put_rot(Shape::COLUMN, Light, [-22.0, foot + 522.0, z], [58.0, 2.5, 58.0], LYING);
                 if !raised {

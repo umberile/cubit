@@ -1,4 +1,4 @@
-// Surfaces of Engraving, and of Illumination where ILLUMINATED is defined.
+// Surfaces of Engraving. REFINED is its playable version.
 
 layout(location = 0) centroid in vec3 inPos;
 layout(location = 1) centroid in vec3 inNormal;
@@ -15,7 +15,7 @@ layout(location = 1) out vec4 outNormal;
 
 // Must match `Material` in crates/world/src/styles/engraving.rs.
 const uint ASHLAR = 0, ROCK = 1, FIGURE = 2, FEATHER = 3, STREET = 4, JASPER = 5, IRON = 6, TIMBER = 7,
-           LIGHT = 8, GILT = 9;
+           LIGHT = 8;
 // Must match `shapes` in crates/render/src/styles/engraving.rs.
 const uint COLUMN = 1, ARCH = 2, COLOSSUS = 4, WING = 5, ANGEL = 6, CHOIR = 7, ROSE = 8,
            STAIR = 11;
@@ -59,30 +59,10 @@ vec2 cross2(vec2 way, vec2 dx, vec2 dy) {
     return vec2(cut(way.y, way.x, steps.x, UNIT), cut(slanted.y, slanted.x, steps.y, UNIT));
 }
 
-#ifdef ILLUMINATED
-// How bright gold leaf is. It has no colour of its own in the dark: it shows what it reflects, which
-// is the heart of the city in the west, the sky and the sun. `n` is its normal, and `p` a position on
-// the thing it covers, in metres.
-float leaf(vec3 n, vec3 V, vec3 p, float sun, float dist) {
-    // Hand-laid leaf is never quite flat.
-    float fine = 1.0 - smoothstep(0.15, 0.6, dist * F.tanY * 2.0 / F.size.y / 0.8);
-    vec3 cockle = vec3(noise3(p * 0.22), noise3(p * 0.22 + 31.0), noise3(p * 0.22 + 57.0)) - 0.5;
-    cockle += (vec3(noise3(p * 1.3), noise3(p * 1.3 + 31.0), noise3(p * 1.3 + 57.0)) - 0.5) * 0.5 * fine;
-    vec3 r = reflect(-V, normalize(n + cockle * 0.22));
-    float west = sat(-r.x);
-    return 0.16 + 0.34 * sat(0.5 + 0.5 * r.y) + 0.62 * west * west + 0.9 * pow(west, 24.0)
-         + sun * (0.22 + 2.2 * pow(sat(dot(r, F.sun)), 28.0));
-}
-#endif
 
 void main() {
     uint shape = inTag & 0xffu;
     uint material = (inTag >> 8) & 0xffu;
-    float gold = 0.0;
-#ifdef ILLUMINATED
-    if (material == GILT || material == LIGHT || shape == ROSE || shape == WING) gold = 1.0;
-#endif
-    if (material == GILT) material = ASHLAR;
     float seed = float(inTag >> 16) / 65535.0;
     vec3 N = normalize(inNormal);
     // Taken here because derivatives are only defined where all neighbouring pixels compute them.
@@ -135,6 +115,16 @@ void main() {
         vec2 c = inLocal.xy + inHalf.xy * vec2(1.0, 1.25);
         way = vec2(length(c), atan(c.y, c.x) * 120.0);
     }
+
+#ifdef REFINED
+    // What can be walked on: floors, bridges and the treads of stairs, but not shoulders and wings.
+    bool solid = material != FIGURE && material != FEATHER && material != LIGHT && shape != ROSE;
+    float path = solid ? smoothstep(0.85, 0.97, N.y) * smoothstep(0.8, 2.0, min(inHalf.x, inHalf.z)) : 0.0;
+    float kind = path > 0.5 ? PATH : (material == FIGURE || material == FEATHER || material == LIGHT ? MONUMENT : WALL);
+    openLines(kind, dist);
+    float gold = material == LIGHT || (shape == ROSE && powerAt(height) > 0.5) ? 1.0 : 0.0;
+    float detail = smoothstep(1400.0, 500.0, dist);   // joints and single stones, which distance drops
+#endif
 
     // ---- Light ----
     float ndl = dot(N, F.sun);
@@ -214,10 +204,12 @@ void main() {
         float pixels = max(length(step), 1e-4);
         float inlay = max(bandAt(hub - 39.0, 2.6, hubStep), max(bandAt(hub - 11.0, 1.2, hubStep), bandAt(hub - 32.0, 0.5, hubStep)));
         inlay = max(inlay, bandAt(turn, 0.9, pixels) * step01(11.0, hub, hubStep) * step01(-32.0, -hub, hubStep));
-#ifdef ILLUMINATED
-        gold = inlay * smoothstep(4.0, 1.0, pixels);
-#else
         light *= 1.0 - 0.62 * inlay * smoothstep(3.0, 0.8, pixels);
+#ifdef REFINED
+        // Only the rim of the wheel is gold.
+        light = mix(light, 1.0, 0.35 * inlay);
+        gold = bandAt(hub - 39.0, 2.6, hubStep) * smoothstep(3.0, 0.8, pixels);
+        light = mix(light, max(light, 0.75), gold);
 #endif
     }
     if (shape == CHOIR) {
@@ -250,22 +242,25 @@ void main() {
     if (own > 0.0) lines = cross2(way, ownX, ownY) - (1.0 - own);
     if (own < 1.0) lines = max(lines, cross2(stroke, strokeX, strokeY) - own);
     float first = lines.x, second = lines.y;
+#ifdef REFINED
+    joints *= detail;
+    // A path is open: one set of lines, and never so dark that its edge is lost against the wall. The
+    // risers between treads stay dark, so that a stair reads as steps.
+    light = mix(light, 0.50 + 0.50 * light, path);
+    if (shape == STAIR && path < 0.5) light *= 0.72;
+    // Far walls lose their second set of lines, but not in shadow, and monuments keep theirs.
+    float simple = kind == MONUMENT ? smoothstep(1400.0, 3000.0, dist)
+                                    : smoothstep(600.0, 1500.0, dist) * smoothstep(0.08, 0.30, light);
+    second = mix(second, -1.0, max(path, simple));
+#endif
     light = clamp(light, 0.0, 1.5) * (1.0 - joints);
     first = mix(first, 1.0, joints);
 
     float red = material == JASPER ? 1.0 : 0.0;
-#ifdef ILLUMINATED
-    vec3 sheen = N;      // the normal that gold shines by
-    float edge = 1.0;    // how far one feather stands out from the next
-#endif
     if (folded || shape == WING) {
         // Each feather is light along one side and dark along the other.
         vec2 tilt = normalize(inLocalNormal).xy;
         light = min(light, 1.0) * (0.70 + 0.55 * dot(tilt, vec2(0.8, 0.6)));
-#ifdef ILLUMINATED
-        sheen = N;
-        edge = 0.34 + 1.05 * sat(dot(tilt, vec2(0.8, 0.6)) + 0.40);
-#endif
         // That roundness is only painted on. The last pass must not draw a crease at every feather.
         N = dot(flatN, flatN) > 1e-12 ? normalize(flatN) * (dot(flatN, V) < 0.0 ? -1.0 : 1.0) : N;
     }
@@ -280,33 +275,21 @@ void main() {
         light = N.x > 0.5 ? 1.5 : mix(0.95 - 0.7 * smoothstep(0.90, 0.94, radius), 0.45, veil);
         first = max(cut(strokes.y, strokes.x, stepOf(strokes.y), UNIT), 0.0);
         second = 0.0;
-    }
-#ifdef ILLUMINATED
-    // Lines belong to figures first. Plain masonry above the street gets thinner ones, and becomes
-    // somewhere to rest the eye. Below it nothing is restful.
-    if (!figure && material != IRON && material != TIMBER && shape != WING) {
-        first -= mix(0.0, 0.24, powered) * (1.0 - joints);
-        second -= mix(0.10, 0.38, powered);
-    }
-    if (material == STREET) light = light * 0.72 + 0.28;
-    // Wash pools and dries unevenly.
-    light *= 1.0 + 0.34 * (fbm(vec3(stroke * 0.045, 0.0), max(stepOf(stroke.x), stepOf(stroke.y)) * 0.045) - 0.5);
-    if (gold > 0.0) {
-        float lit = leaf(sheen, V, inLocal + seed * 97.0, sun, dist) * edge * mix(0.35, 1.0, powered);
-        lit *= mix(1.0, 0.45, sqrt(recess)) * inside;
-        // Outside, the gate lights it.
-        lit += (1.0 - inside) * min(light, 1.2);
-        if (material == LIGHT) {
-            // Two rings and the rays between them are pressed into the halo.
-            vec2 disc = inLocal.zx / inHalf.zx;
-            float r = length(disc), ray = abs(fract(atan(disc.y, disc.x) * 24.0 / 6.2831853) - 0.5);
-            float ring = max(bandAt(r - 0.93, 0.008, stepOf(r)), bandAt(r - 0.60, 0.008, stepOf(r)));
-            lit = lit * (1.0 - 0.45 * max(ring, step(0.6, r) * step(r, 0.93) * smoothstep(0.30, 0.10, ray))) + 0.12;
+#ifdef REFINED
+        // From the front, rays are cut into the gold.
+        if (N.x > 0.5) {
+            light = 0.74;
+            float turn = atan(disc.y, disc.x) * 48.0 / 6.2831853;
+            float away = abs(fract(turn) - 0.5) * 2.0 * 6.2831853 / 96.0 * radius * inHalf.x / max(stepOf(strokes.x), 1e-4);
+            first = max(1.0 - 2.0 * away / lineGap(), 0.0);
         }
-        light = mix(light, lit, gold);
-        red = mix(red, -1.0, gold);
+#endif
     }
+#ifdef REFINED
+    if (gold > 0.0) red = -gold;
+#else
+    const float kind = 3.0;   // not read
 #endif
     outColor = vec4(light, max(first, 0.0), max(second, 0.0), red);
-    outNormal = vec4(N * 0.5 + 0.5, 1.0);
+    outNormal = vec4(N * 0.5 + 0.5, kind / 3.0);
 }

@@ -148,16 +148,19 @@ Undecided on purpose. The **style lab** shows one scene in six styles, on keys 1
 | **Engraving** | Heavy masonry in deep relief, ranks of angels, prison machinery below | Ink and paper: hatching that follows the surface, after Doré | Light is where the lines stop |
 | **Lattice** | Faceted crystal, everything built from prisms. Each region has its own foundation gem | Translucent, refracting, lit from within | The structure is the lamp |
 | **Ossuary** | Grown and not built: ribs, sockets, stretched skin, no straight lines | Pearl, wax, bone, wet jasper | Dim, close, light passing through thin walls |
-| **Illumination** | Engraving's | Ink wash on paper, cool above and brown below, and gold leaf | Engraving's, with bare paper where it is bright |
+| **Refined Engraving** | Engraving's | Ink lines on parchment, open on paths and far away, with gold for what is sacred | Engraving's |
 
-Engraving is the favourite so far. The worry is that hatching everywhere tires the eye over hours, and flickers in motion. Illumination, on key 6, is the same city drawn to answer that:
+Engraving is the foundation. Left as it is, it tires the eye over hours and flickers in motion. A first answer moved the tones from lines to ink wash. It was calm, and no longer an engraving, so it was dropped. Refined Engraving, on key 6, keeps every tone in ink lines on parchment, and only changes where the lines are:
 
-- Soft wash makes most tones. Lines are kept for figures, deep shadow and the underlayer.
-- Fine lines dissolve into the wash where the picture moves fast, and return when it is still. The tone stays the same.
-- Gold leaf is the one shiny thing in an ink world. The street is polished and reflects.
-- Not done: bold outlines for what you can use or should fear. Nothing in the city is usable yet.
+- **Paths are open.** Floors, bridges and stair treads get one set of lines, far apart, and never turn black.
+- **Monuments and shadows stay dense.** Giants, wings, statues and arches keep both sets of lines.
+- **Distance is simple.** Far walls lose their joints, their second set of lines and then their small creases, and their ink thins to brown.
+- **Gold is only for what is sacred.** Halos, the wheels in the vault, the ring over the gate, and the rim of the wheel in the street.
+- **Parchment everywhere.** No grey or blue.
+- **Lines fit the screen.** Their spacing follows its height, and is never finer than 5 pixels.
+- **Turning fast** lets part of the ink spread between the lines, so that they flicker less. They never disappear.
 
-*Proposed:* the amount of line carries meaning. The perfect city is nearly blank paper, the underlayer is scratched dense, and as likeness rises the lines on your own hands thin out.
+Not done: bold outlines for what you can use or should fear. Nothing in the city is usable yet.
 
 The style may also be a mechanic. If the upper city and the underlayer end up in different styles, likeness could blend one into the other as you change.
 

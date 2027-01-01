@@ -13,7 +13,7 @@ cubit
 
   cubit                      open the window
   cubit --style NAME         start in: basilica, monolith, engraving, lattice, ossuary,
-                             illumination
+                             refined
   cubit --view NAME          start at: arrival, gate, nave, below, outside
   cubit --at I,H,A,Y,P       start anywhere: stadia inside the gate, metres above the street,
                              metres across it, and the direction in degrees: left, up
@@ -53,7 +53,7 @@ fn run() -> Result<(), String> {
                 let name = value("a name")?;
                 style = Style::ALL
                     .into_iter()
-                    .find(|s| s.name().eq_ignore_ascii_case(&name))
+                    .find(|s| s.name().split(' ').next().unwrap().eq_ignore_ascii_case(&name))
                     .ok_or(format!("There is no style called {name}\n\n{HELP}"))?;
             }
             "--shot" => shot = Some(value("a file name")?),
