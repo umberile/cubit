@@ -174,3 +174,30 @@ fn no_two_faces_are_in_the_same_place() {
     });
     assert!(found.is_empty(), "(shape, material, tier) of both:\n{}", found.join("\n"));
 }
+
+/// What stands under an arch ends under it, and does not stick out of its sides.
+#[test]
+fn no_column_stands_in_an_arch() {
+    let mut m = Meshes::default();
+    let mut set = m.common();
+    (look(Style::PLAYED).shapes)(&mut m, &mut set);
+    let (mut pieces, mut met) = (Vec::new(), 0);
+    for cell in (0..32).flat_map(|g| (4..9).flat_map(move |y| (-2..=2).map(move |z| IVec3::new(5999 - g, y, z)))) {
+        Style::PLAYED.build_cell(cell, 0, (cell - IVec3::X * 5967).as_vec3() * 185.0, &Edits::default(), &mut pieces);
+    }
+    // See `tenebrae.rs`: capitals and fluted shafts.
+    for (a, arch) in pieces.iter().filter(|p| [18, 21].contains(&p.shape.0)).flat_map(|a| pieces.iter().filter(|p| p.shape == Shape::ARCH).map(move |b| (a, b))) {
+        if ((a.pos - arch.pos).abs() - a.extent() - arch.extent()).max_element() > 0.0 {
+            continue;
+        }
+        met += 1;
+        let range = &set.near[a.shape.0 as usize];
+        for i in &m.indices[range.start as usize..range.end as usize] {
+            let p = a.pos + a.rot * (Vec3::from(m.vertices[*i as usize].pos) * a.half);
+            let q = (arch.rot.inverse() * (p - arch.pos)) / arch.half;
+            let r = q.x.hypot((q.y + 1.0) / 2.0);
+            assert!(!(0.86..1.0).contains(&r) || q.y < -1.0 || q.z.abs() > 1.0, "shape {} reaches {r} of an arch at {:?}", a.shape.0, a.pos);
+        }
+    }
+    assert!(met > 20, "only {met} under arches");
+}

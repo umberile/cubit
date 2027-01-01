@@ -56,7 +56,7 @@ These are the usual keys. Those for walking, hands, lamp, aiming, sound and flyi
 | 1 to 7 | Style: Basilica, Monolith, Engraving, Lattice, Ossuary, Refined Engraving, Tenebrae |
 | F1 to F5 | Jump to a view: arrival, gate, nave, below, outside. All but the first are in mid-air, so you fly there |
 | F11 | Full screen |
-| F10 | Leave out what is hidden behind walls. The picture stays the same. It is off until we know that it makes things faster |
+| F10 | Leave out what is hidden behind walls. The picture stays the same. It is off, because on the one card we have measured it takes as long as it saves |
 | F12 | Measure how fast it runs, for about two minutes |
 
 A fall of more than about seven meters breaks you. You wake up where you landed, with one more black scar. Hands are drawn only in styles 6 and 7.

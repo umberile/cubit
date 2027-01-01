@@ -321,7 +321,7 @@ Worker threads generate the nearest missing chunks first. Uploads to the GPU are
 
 Most of the city in view stands behind a wall. Just before the city is drawn, its large blocks are drawn as depth only and made into a pyramid of depths. A compute shader then leaves out every piece that is wholly behind them, outside the view, or shrunk away (`cull.rs`). It looks at nothing but the picture being drawn and keeps the order of drawing, so the result is the same to the last bit, and tests check that.
 
-On arrival it leaves 1.5 of 4.6 million triangles, and adds 0.2 million for the walls. Whether that saves time depends on the card, so it is off (F10) until a log from a player says so: the measuring tour looks at every place twice, without and with it.
+On arrival it leaves 1.5 of 4.6 million triangles, and adds 0.2 million for the walls. On an RTX 4060 laptop a frame takes 9.45 ms without it and 9.46 ms with it, so it is off (F10). That may change on a slower card, or when more is going on: the measuring tour looks at every place twice, without and with it.
 
 What falls into the lamp's map and the two nearest shadow maps is chosen piece by piece too, on the processor, and always. For the lamp that leaves 0.09 of 0.77 million triangles. It costs a copy of every loaded piece in main memory, 40 bytes each.
 
@@ -340,7 +340,7 @@ What falls into the lamp's map and the two nearest shadow maps is chosen piece b
 The city has no sun. Its light falls from the centre, as one distant light with real shadows. Nothing that casts a shadow moves yet, so the shadow maps are kept between frames (`shadows.rs`). Angels will need their own, drawn on top. The renderer works out how light a surface is, and the last pass turns that into the width of its lines.
 
 - *Now*: the distant light and its shadows, ambient light, screen-space occlusion, haze, and the player's lamp, which casts shadows of its own. Its map is drawn anew in every frame, because the lamp is carried.
-- *In the air*: sunlight in the haze is found in a pass of its own (`shafts.frag`), where every pixel of a 4x4 block looks at other depths, and then averaged over the block. A pattern that stays on the screen while the city moves behind it makes solid stone seem to crawl.
+- *In the air*: sunlight in the haze is found in a pass of its own (`shafts.frag`), at half the resolution, where every pixel of a 4x4 block looks at other depths, and then averaged over the block. A pattern that stays on the screen while the city moves behind it makes solid stone seem to crawl.
 - *Now, too*: every light belongs to a cell of a district, and goes out with it (`district.glsl`). A dark district gets a little light from its neighbours.
 - *Later*: a volume of light probes, so that light comes around corners; fog that responds to local lights; real refraction in gems. Ray tracing only as an option.
 
@@ -370,7 +370,7 @@ crates/game     window, input, the player's body and hands, the log, and later a
 | **Vast but boring.** The usual failure of procedural worlds. | One foundation done well before a second. Landmarks by hand. Scale is a mood and needs events inside it. |
 | **Custom engine swallows the game.** | Every milestone ends in something playable. No engine feature without a use in the current milestone. |
 | **Blinding white hurts to look at.** | Exposure is a setting from the start. Kept districts get visual rest. Test with real people. |
-| **Performance on the slowest card we support.** An RTX 4060 laptop draws 74 to 196 frames a second at 1920x1009. A GTX 1660 is expected to reach about half of that. Shadows are the largest part, at more than 40%. | Shadow maps are now kept until you move or turn away from them, and at most one is drawn again per frame. To be measured again. Players can send a log with measurements from a fixed tour (F12). Hiding what is behind walls is built and waits for the same measurement. |
+| **Performance on the slowest card we support.** An RTX 4060 laptop draws 71 to 190 frames a second at 1600x900 on the measuring tour, but only 45 to 69 while somebody plays. A GTX 1660 is expected to reach about half of that, which is not enough. The city itself is the largest part, then occlusion, haze and glow. | Shadow maps are now kept until you move or turn away from them, and at most one is drawn again per frame. Players can send a log with measurements from a fixed tour (F12). Hiding what is behind walls is built, and saves nothing on that card. |
 | **Losing abilities feels like punishment.** | Every step must be tempting. Prototype likeness early, with only three steps. |
 | **Religious source material.** | Take it seriously. The city is sincere, never a joke about faith. |
 

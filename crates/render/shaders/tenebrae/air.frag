@@ -19,13 +19,13 @@ layout(location = 0) out vec4 outColor;
 // What `shafts.frag` found, averaged over one period of its pattern, so that nothing is left of it. Where
 // something stands in front of something far away, each has air of its own, and they are mixed by how much
 // of the neighbourhood lies at each.
-vec2 shaftsAt(ivec2 at, float here) {
-    ivec2 limit = textureSize(depthTex, 0) - 1;
-    float d[16], nearest = 0.0, farthest = 1e9;
+vec2 shaftsAt(ivec2 at, float here, vec3 dir, float perDepth) {
+    ivec2 limit = textureSize(depthTex, 0) - 1, most = textureSize(shaftsTex, 0) - 1;
+    float d[16], nearest = here, farthest = here;
     vec2 v[16];
     for (int i = 0; i < 16; i++) {
-        ivec2 q = clamp(at + ivec2(i & 3, i >> 2) - 2, ivec2(0), limit);
-        d[i] = texelFetch(depthTex, q, 0).r;
+        ivec2 q = clamp(((at - 3) >> 1) + ivec2(i & 3, i >> 2), ivec2(0), most);
+        d[i] = texelFetch(depthTex, min(q * 2, limit), 0).r;
         v[i] = texelFetch(shaftsTex, q, 0).rg;
         nearest = max(nearest, d[i]);
         farthest = min(farthest, d[i]);
@@ -46,7 +46,10 @@ vec2 shaftsAt(ivec2 at, float here) {
         ivec2 q = clamp(at + (i < 2 ? side : side.yx), ivec2(0), limit);
         share += texelFetch(depthTex, q, 0).r < middle ? 0.125 : 0.0;
     }
-    return mix(front.xy / max(front.z, 1.0), behind.xy / max(behind.z, 1.0), share);
+    // Something so thin that none of them met it.
+    if (front.z == 0.0) front = vec3(march(dir, perDepth / max(nearest, 1e-9), 0.5), 1.0);
+    if (behind.z == 0.0) behind = vec3(march(dir, perDepth / max(farthest, 1e-9), 0.5), 1.0);
+    return mix(front.xy / front.z, behind.xy / behind.z, share);
 }
 
 // Keeps its colours up into the lights, and its darks open.
@@ -72,7 +75,7 @@ void main() {
         vec2 v = smoothed(at, depth);
         color = color * mix(0.30, 1.0, v.x) + v.y * v.x * 0.30 * vec3(1.0, 0.94, 0.85);
     }
-    vec2 air = shaftsAt(at, depth);
+    vec2 air = shaftsAt(at, depth, dir, F.near * length(ray));
     float west = sat(-dir.x * 0.5 + 0.5), toSun = dot(dir, F.sun);
     float phase = 0.30 * (1.0 + 0.3 * toSun + 0.3 * toSun * toSun);
     // Air that no sun reaches still holds the glow from the heart of the city.

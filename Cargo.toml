@@ -4,7 +4,7 @@ members = ["crates/world", "crates/render", "crates/sound", "crates/game"]
 
 [workspace.package]
 # 0, the last milestone that is done (docs/ROADMAP.md), and a number that goes up with every build handed out.
-version = "0.4.1"
+version = "0.4.2"
 edition = "2021"
 rust-version = "1.85"
 license = "GPL-3.0-only"

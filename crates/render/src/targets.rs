@@ -309,7 +309,7 @@ impl Targets {
         let behind_depth =
             gpu.image("depth behind glass", DEPTH, extent, one, U::DEPTH_STENCIL_ATTACHMENT | U::SAMPLED)?;
         let ao = gpu.image("occlusion", AO, extent, one, sampled)?;
-        let shafts = gpu.image("shafts", SHAFTS, extent, one, sampled)?;
+        let shafts = gpu.image("shafts", SHAFTS, vk::Extent2D { width: extent.width.div_ceil(2), height: extent.height.div_ceil(2) }, one, sampled)?;
         let mut bloom = Vec::new();
         for i in 1..=BLOOM_LEVELS {
             let e = vk::Extent2D { width: (extent.width >> i).max(1), height: (extent.height >> i).max(1) };

@@ -42,7 +42,7 @@ One scene and seven 3D styles you can switch between while standing in it: Basil
 - [x] A plan of the entire cube, from large to small. Any point inside can be visited
 - [x] All twelve gates and the outlines of the twelve foundations
 - [x] Travel by cage between any two halls
-- [x] Hiding what cannot be seen, on the GPU. It is switched off until a log from a real graphics card shows that it helps
+- [x] Hiding what cannot be seen, on the GPU. It is switched off: on an RTX 4060 laptop it takes as long as it saves
 - [x] Modular edits: break, seal, reroute, rebuild. Saving and loading them
 - [x] A versioned generator
 

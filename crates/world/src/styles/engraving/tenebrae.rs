@@ -473,10 +473,17 @@ fn lid(f: &mut Frame, g: i32) {
 
 fn column(f: &mut Frame, cell: IVec3) {
     let z = cell.z as f32 * (COLUMN_Z - CELL);
-    f.put(FLUTED, Ashlar, [0.0, 0.0, z], [15.0, LAP, 15.0]);
     if cell.y == LOWER_VAULT {
-        f.put_rot(PLINTH, Ashlar, [0.0, H - 8.0, z], [21.0, 8.0, 21.0], OVER);
-    } else if cell.y == -1 {
+        // It ends under the arch, whose underside is 166 m up where the capital comes closest to it. What
+        // carries the arch stands on the capital, and is no wider than the plain middle of that underside.
+        const TOP: f32 = 162.0;
+        f.put(FLUTED, Ashlar, [0.0, -H + (TOP - 15.0) / 2.0, z], [14.9, (TOP - 15.0) / 2.0 + 0.2, 14.9]);
+        f.put_rot(PLINTH, Ashlar, [0.0, -H + TOP - 8.0, z], [21.0, 8.0, 21.0], OVER);
+        f.block(Ashlar, [0.0, -H + TOP + 23.0, z], [8.0, 25.0, 13.0]);
+        return;
+    }
+    f.put(FLUTED, Ashlar, [0.0, 0.0, z], [15.0, LAP, 15.0]);
+    if cell.y == -1 {
         f.put(PLINTH, Ashlar, [0.0, H - 2.0, z], [21.0, 9.0, 21.0]);
     }
 }
@@ -550,8 +557,9 @@ fn avenue(f: &mut Frame, crossing: bool, tier: u8) {
                 }
                 f.block(Ashlar, [middle, top + 0.17, z], [long, 0.17, 0.40]);
                 f.put(RAIL, Ashlar, [middle, top + 2.12, z], [long, 0.18, 0.44]);
-                if gap > 0.0 || e > 0.0 {
-                    f.put(PLINTH, Ashlar, [e * gap, top + 1.3, z], [0.62, 1.3, 0.62]);
+                // At a crossing it ends at the plinth of a statue.
+                if gap == 0.0 && e > 0.0 {
+                    f.put(PLINTH, Ashlar, [0.0, top + 1.3, z], [0.62, 1.3, 0.62]);
                 }
                 if e > 0.0 {
                     f.put(PLINTH, Ashlar, [H, top + 1.3, z], [0.62, 1.3, 0.62]);

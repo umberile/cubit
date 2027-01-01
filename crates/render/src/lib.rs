@@ -104,7 +104,7 @@ pub struct View {
 }
 
 /// What the stages timed in `Stats` are.
-pub const STAGES: [&str; 5] = ["shadows", "hiding", "city", "occlusion and glow", "ink and air"];
+pub const STAGES: [&str; 8] = ["shadows", "hiding", "hands", "city", "occlusion", "haze", "glow", "finish"];
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Stats {
@@ -1157,6 +1157,9 @@ impl Renderer {
                 d.cmd_bind_index_buffer(cmd, self.indices.as_ref().unwrap().raw, 0, vk::IndexType::UINT32);
                 d.cmd_draw_indexed(cmd, self.hand_indices.len() as u32, 1, self.hand_indices.start, 0, 0);
             }
+            if first {
+                tick();
+            }
             scene(pipeline, 0, range, draws.cut.is_some());
             d.cmd_end_rendering(cmd);
         };
@@ -1227,6 +1230,7 @@ impl Renderer {
 
         pass(p.occlusion, t.occlusion_set, of(&t.ao), false, 0.0);
         readable(t.ao.raw);
+        tick();
         let composite = match look.shafts {
             Some(shafts) => {
                 pass(shafts, t.occlusion_set, of(&t.shafts), false, 0.0);
@@ -1235,6 +1239,7 @@ impl Renderer {
             }
             None => t.composite_set,
         };
+        tick();
         let bright = if look.gilded { 2.0 } else { 1.0 };
         for i in 0..t.bloom.len() {
             let source = if i == 0 { t.color_set } else { t.bloom_sets[i - 1] };
