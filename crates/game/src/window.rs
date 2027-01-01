@@ -175,7 +175,7 @@ pub fn open(start: Start) -> Result<(), String> {
 
 impl App {
     fn create(&mut self, events: &ActiveEventLoop) -> Result<(), String> {
-        let attributes = Window::default_attributes().with_title("cubit").with_inner_size(LogicalSize::new(self.size.0, self.size.1));
+        let attributes = Window::default_attributes().with_title(concat!("cubit ", env!("CARGO_PKG_VERSION"))).with_inner_size(LogicalSize::new(self.size.0, self.size.1));
         let window = events.create_window(attributes).map_err(|e| format!("Could not open a window: {e}"))?;
         let size = window.inner_size();
         let display = window.display_handle().map_err(|e| e.to_string())?.as_raw();
@@ -641,7 +641,8 @@ impl App {
                 None => String::new(),
             };
             window.set_title(&format!(
-                "cubit | {}{loading} | {:.0} fps, GPU {:.1} ms | {:.2} stadia from the gate, {:.0} m {} the street{} | {doing} | {}{log}",
+                "cubit {} | {}{loading} | {:.0} fps, GPU {:.1} ms | {:.2} stadia from the gate, {:.0} m {} the street{} | {doing} | {}{log}",
+                env!("CARGO_PKG_VERSION"),
                 self.streamer.style.name(),
                 self.frames as f64 / elapsed,
                 renderer.stats.gpu_ms,

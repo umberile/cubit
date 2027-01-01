@@ -20,9 +20,10 @@ jobs:
         shell: bash
         run: |
           mkdir dist
-          cp target/release/cubit.exe README.md LICENSE LICENSE-CONTENT.md LICENSE-FONTS.txt dist/
+          echo "VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | tr -d '\r')" >> "$GITHUB_ENV"
+          cp target/release/cubit.exe README.md LICENSE LICENSE-CONTENT.md LICENSE-FONTS.txt CHANGELOG.md dist/
       - uses: actions/upload-artifact@v4
         with:
-          name: cubit-windows
+          name: cubit-${{ env.VERSION }}-windows
           path: dist
           if-no-files-found: error

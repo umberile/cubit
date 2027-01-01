@@ -19,12 +19,13 @@ The city mends what you disturb, and pays for it from the orbs that hang in its 
 - [Design](docs/DESIGN.md): what the game is, and why the engine is built the way it is
 - [Styles](docs/STYLES.md): how a style is put together
 - [Roadmap](docs/ROADMAP.md): what comes next
+- [Changes](CHANGELOG.md): what is new in each version
 
 ## Run it on Windows
 
 You need a graphics card from about 2019 or later (GTX 1660, RX 5600 or better) with an up-to-date driver.
 
-**Download:** open the [latest successful build](https://github.com/umberile/cubit/actions/workflows/build.yml?query=branch%3Amain+is%3Asuccess), then get `cubit-windows` under *Artifacts*. You have to be signed in to GitHub. Unzip it and run `cubit.exe`. The program is unsigned, so Windows may ask you to confirm.
+**Download:** open the [latest successful build](https://github.com/umberile/cubit/actions/workflows/build.yml?query=branch%3Amain+is%3Asuccess), then get `cubit-<version>-windows` under *Artifacts*. You have to be signed in to GitHub. Unzip it and run `cubit.exe`. The program is unsigned, so Windows may ask you to confirm.
 
 **Or build it.** Install [Rust](https://rustup.rs) and the Visual Studio C++ build tools it asks for, then:
 
