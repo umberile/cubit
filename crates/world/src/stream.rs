@@ -1,6 +1,7 @@
 //! Splitting the city into chunks, and deciding which ones to have in memory.
 
-use crate::measure::{cell_origin, CELL, STADION};
+use crate::city::sees;
+use crate::measure::{cell_at, cell_origin, CELL, STADION};
 use crate::piece::{Piece, Shape};
 use crate::styles::Style;
 use glam::{DVec3, IVec3, Vec3};
@@ -85,9 +86,14 @@ pub fn generate(style: Style, id: ChunkId) -> ChunkGeometry {
     g
 }
 
+/// Whether a chunk should be loaded for a viewpoint. `slack` stretches the distance.
+pub fn wants(from: DVec3, id: ChunkId, slack: f64) -> bool {
+    id.distance(from) <= TIERS[id.tier as usize].radius * slack && sees(cell_at(from), id)
+}
+
 /// Every chunk that should be loaded around a viewpoint, nearest first.
 pub fn wanted(from: DVec3) -> Vec<ChunkId> {
-    let mut out = Vec::new();
+    let (here, mut out) = (cell_at(from), Vec::new());
     for (t, tier) in TIERS.iter().enumerate() {
         let size = tier.cells as f64 * STADION;
         let shifted = from + DVec3::new(0.0, 0.0, 0.5 * STADION);
@@ -98,7 +104,7 @@ pub fn wanted(from: DVec3) -> Vec<ChunkId> {
                 for x in lo.x..=hi.x {
                     let id = ChunkId { tier: t as u8, coord: IVec3::new(x, y, z) };
                     let d = id.distance(from);
-                    if d < tier.radius {
+                    if d < tier.radius && sees(here, id) {
                         out.push((d, id));
                     }
                 }

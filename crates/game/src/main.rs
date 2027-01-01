@@ -16,7 +16,7 @@ mod streamer;
 mod tour;
 mod window;
 
-use cubit_world::Style;
+use cubit_world::{city::Address, Style};
 use settings::{Setting, Settings};
 
 const HELP: &str = "\
@@ -28,6 +28,9 @@ cubit
   cubit --view NAME          start at: arrival, gate, nave, below, outside
   cubit --at I,H,A,Y,P       start anywhere: stadia inside the gate, metres above the street,
                              metres across it, and the direction in degrees: left, up
+  cubit --hall S,H,T         in which hall that is. Side: 0 east, 1 north, 2 west, 3 south.
+                             Hall: -46 to 46, with gates at -33, 0 and 33. Storey: 0 to 155.
+                             Goes before --at
   cubit --fly                start flying instead of walking
   cubit --measure            go on the measuring tour, write log.txt, and close
   cubit --shot FILE.png      draw one picture without opening a window
@@ -58,6 +61,7 @@ fn run() -> Result<(), String> {
     let mut hands = None;
     let (mut flying, mut measure, mut menu) = (false, false, false);
     let mut settings = Settings::default();
+    let mut hall = camera::EAST;
     let (mut gold, mut wounds) = (0, 1);
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -102,7 +106,16 @@ fn run() -> Result<(), String> {
                 let &[inward, height, across, yaw, pitch] = &n[..] else {
                     return Err(format!("{text} is not five numbers\n\n{HELP}"));
                 };
-                camera = camera::Camera::looking([inward, height, across], [yaw as f32, pitch as f32]);
+                camera = camera::Camera::within(hall, [inward, height, across], [yaw as f32, pitch as f32]);
+            }
+            "--hall" => {
+                let text = value("three numbers, like 1,33,0")?;
+                let n: Vec<i32> = text.split(',').filter_map(|n| n.trim().parse().ok()).collect();
+                let &[side, number, storey] = &n[..] else {
+                    return Err(format!("{text} is not three numbers\n\n{HELP}"));
+                };
+                hall = Address { side, hall: number, storey };
+                camera = camera::Camera::within(hall, [1.4, body::EYE, 14.0], [-6.0, 9.0]);
             }
             "--turning" => {
                 let text = value("degrees per second")?;

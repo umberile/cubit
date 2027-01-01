@@ -37,7 +37,7 @@ float step01(float edge, float x, float step) { return sat((x - edge) / step + 0
 
 // Blocks of stone in running bond. Returns how much a joint covers this pixel, and through `stone`
 // a random number for each block. `size` is the height of a course.
-float bond(vec2 uv, float size, float pixel, float width, out float stone, out vec2 within) {
+float bond(vec2 uv, float size, vec2 pixel, float width, out float stone, out vec2 within) {
     float row = floor(uv.y / size);
     float shift = hash21(vec2(row, 3.0)) * 0.3 + 0.5 * mod(row, 2.0);
     vec2 cell = vec2(uv.x / (size * 2.0) + shift, uv.y / size);
@@ -62,7 +62,7 @@ vec2 cross2(vec2 way, vec2 dx, vec2 dy) {
 
 void main() {
     uint shape = inTag & 0xffu;
-    uint material = (inTag >> 8) & 0xffu;
+    uint material = (inTag >> 8) & 0xfu, mark = (inTag >> 12) & 0xfu;
     float seed = float(inTag >> 16) / 65535.0;
     vec3 N = normalize(inNormal);
     // Taken here because derivatives are only defined where all neighbouring pixels compute them.
@@ -149,6 +149,13 @@ void main() {
     // Recesses swallow light: the deeper behind the face of the nave's walls, the blacker.
     float face = height < 1110.0 ? 277.5 : (height < 2590.0 ? 462.5 : 647.5);
     float recess = sat((abs(inPos.z + F.across) - face) / RECESS) * inside;
+    if (mark > 0u) {
+        // Somewhere else they say themselves which way they face: 1 south, 2 north, 3 east, 4 west.
+        float across = F.across + inPos.z - 92.5, along = inPos.x - F.phase.x;
+        float behind = mark == 1u ? across : mark == 2u ? -across : mark == 3u ? along : -along;
+        behind -= round(behind / 185.0) * 185.0;
+        recess = mark < 5u ? sat(behind / RECESS) : 0.0;
+    }
     ambient *= mix(1.0, figure ? 0.9 : 0.05, sqrt(recess));
     // Figures are cut out of the dark: paler than whatever stands behind them.
     if (figure) ambient = ambient * (1.25 + 0.55 * N.z) + 0.10;
@@ -173,6 +180,11 @@ void main() {
 
     // ---- Stone ----
     float pixel = max(stepOf(uv.x), stepOf(uv.y));
+    vec2 footprint = vec2(pixel);
+#ifdef REFINED
+    // Along a street, a joint that runs away from you would grow as wide as its neighbours are short.
+    if (path > 0.5) footprint = max(vec2(stepOf(uv.x), stepOf(uv.y)), 1e-5);
+#endif
     float joints = 0.9 - 0.9 * smoothstep(0.4, 1.4, abs(veilHem) * inHalf.y / max(pixel, 1e-4));
     if ((material == ASHLAR || material == ROCK || material == JASPER) && flatFace) {
         bool rough = material != ASHLAR;
@@ -182,8 +194,8 @@ void main() {
         float size = unit * exp2(-2.0 * level);
         float show = smoothstep(13.0, 30.0, size / pixel);
         float stone, big; vec2 within, bigWithin;
-        float fine = bond(uv, size, pixel, rough ? 0.9 : 0.35, stone, within) * show;
-        float coarse = bond(uv, size * 4.0, pixel, rough ? 1.1 : 0.6, big, bigWithin);
+        float fine = bond(uv, size, footprint, rough ? 0.9 : 0.35, stone, within) * show;
+        float coarse = bond(uv, size * 4.0, footprint, rough ? 1.1 : 0.6, big, bigWithin);
         joints = max(fine * (rough ? 1.0 : 0.6), level > 0.0 ? coarse : 0.0);
         light *= 1.0 + (stone - 0.5) * (rough ? 0.42 : 0.16) * show;
         if (rough) {
@@ -241,7 +253,7 @@ void main() {
     if (shape == CHOIR) size = inHalf.x / 6.0;
     if (shape == ROSE) size = 12.0;
     float own = smoothstep(3.0, 7.0, size * F.size.y / (2.0 * F.tanY * dist * lineGap()));
-    vec3 city = vec3(inward, height, F.across + inPos.z);
+    vec3 city = F.phase + vec3(-inPos.x, inPos.y, inPos.z);
     vec2 stroke = abs(N.y) > 0.75 ? city.xz : vec2(city.x + city.z, city.y);
     way += seed * 3.0;
     vec2 ownX = dFdx(way), ownY = dFdy(way), strokeX = dFdx(stroke), strokeY = dFdy(stroke);

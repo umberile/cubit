@@ -23,7 +23,7 @@ pub use page::{Align, Face, Page, INK, PAPER};
 
 use ash::vk;
 use bytemuck::{Pod, Zeroable};
-use cubit_world::{measure::HALF_CITY, ChunkGeometry, ChunkId, Shape, Style, STADION, TIERS};
+use cubit_world::{ChunkGeometry, ChunkId, Shape, Style, TIERS};
 use glam::{DVec3, Mat3, Mat4, Vec3};
 use gpu::{vk_err, whole, Buffer, Gpu, Image};
 use gpu_allocator::MemoryLocation;
@@ -150,8 +150,8 @@ struct FrameData {
     lamp_at: [f32; 3],
     lamp_aim: [f32; 3],
     lamp_proj: [f32; 16],
-    /// Keeps the size a multiple of eight.
-    pad: f32,
+    /// Keeps the size a multiple of eight, too.
+    phase: [f32; 3],
 }
 
 #[repr(C)]
@@ -790,7 +790,9 @@ impl Renderer {
             let out = bytemuck::cast_slice_mut(&mut f.hands.mapped()[..self.hands.len() * size_of::<HandVertex>()]);
             self.hands.pose(hands, out, place, Mat3::from_cols(right, up, -forward));
         }
+        let shade = cubit_world::city::shade(view.position);
         let data = FrameData {
+            phase: shade.phase,
             view_proj: (projection * Mat4::look_to_rh(Vec3::ZERO, forward, up)).to_cols_array(),
             right: right.into(),
             tan_x,
@@ -798,9 +800,9 @@ impl Renderer {
             tan_y,
             forward: forward.into(),
             near: NEAR,
-            height: view.position.y as f32,
-            inward: (HALF_CITY as f64 * STADION - view.position.x) as f32,
-            across: view.position.z as f32,
+            height: shade.height,
+            inward: shade.inward,
+            across: shade.across,
             time: view.time,
             size: [extent.width as f32, extent.height as f32],
             exposure: view.exposure,
@@ -821,7 +823,6 @@ impl Renderer {
             lamp_at: view.lamp.map_or(Vec3::ZERO, |l| l.at).into(),
             lamp_aim: view.lamp.map_or(forward, |l| l.aim).into(),
             lamp_proj: lamp_proj.to_cols_array(),
-            pad: 0.0,
         };
         f.data.mapped()[..size_of::<FrameData>()].copy_from_slice(bytemuck::bytes_of(&data));
         let bytes: &[u8] = bytemuck::cast_slice(&draws);

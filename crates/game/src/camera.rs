@@ -1,7 +1,7 @@
 //! Where you look from, and how it flies when it is not in a body.
 
 use crate::body::EYE;
-use cubit_world::{measure::HALF_CITY, STADION};
+use cubit_world::city::Address;
 use glam::{DVec3, Vec3};
 
 #[derive(Clone, Copy, Debug)]
@@ -14,7 +14,10 @@ pub struct Camera {
     pub speed: f64,
 }
 
-/// Places worth looking from. `inward` is in stadia from the eastern gate.
+/// The hall behind the gate you arrive at.
+pub const EAST: Address = Address { side: 0, hall: 0, storey: 0 };
+
+/// Places worth looking from, in the eastern hall. `inward` is in stadia from the gate.
 pub const VIEWS: [(&str, [f64; 3], [f32; 2]); 5] = [
     // name, [stadia inward, metres above the street, metres across], [yaw, pitch] in degrees
     ("arrival", [1.4, EYE, 14.0], [-6.0, 9.0]),
@@ -31,9 +34,14 @@ impl Camera {
     }
 
     /// In the units of `VIEWS`.
-    pub fn looking([inward, height, across]: [f64; 3], [yaw, pitch]: [f32; 2]) -> Camera {
+    pub fn looking(place: [f64; 3], direction: [f32; 2]) -> Camera {
+        Camera::within(EAST, place, direction)
+    }
+
+    /// The same in any other hall.
+    pub fn within(hall: Address, place: [f64; 3], [yaw, pitch]: [f32; 2]) -> Camera {
         Camera {
-            position: DVec3::new((HALF_CITY as f64 - inward) * STADION, height, across),
+            position: hall.place(place),
             yaw: yaw.to_radians(),
             pitch: pitch.to_radians(),
             speed: 12.0,

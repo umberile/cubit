@@ -47,6 +47,7 @@ layout(buffer_reference, scalar, buffer_reference_align = 16) readonly buffer Fr
     vec3 lampAt;                   // where your lamp hangs, and which way it shines
     vec3 lampAim;
     mat4 lampProj;                 // from there to its layer of the shadow map
+    vec3 phase;                    // like inward, height and across, but small anywhere: for patterns
 };
 
 layout(push_constant, scalar) uniform Push {

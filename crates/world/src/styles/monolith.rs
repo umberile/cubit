@@ -10,7 +10,7 @@
 //! Lengths along the nave are in cells inward from the gate; everything else is in metres.
 
 use crate::build::*;
-use crate::city;
+use crate::city::{self, Spot};
 use crate::measure::CELL;
 use crate::piece::{Piece, Shape};
 use crate::rng::Rng;
@@ -124,19 +124,20 @@ fn monolith(g: i32, y: i32, side: u64) -> (f32, bool, bool) {
     (depth, m == JOINTS[i], m + 1 == next)
 }
 
-pub fn build_cell(cell: IVec3, tier: u8, base: Vec3, out: &mut Vec<Piece>) {
+pub fn build_cell(spot: &Spot, tier: u8, base: Vec3, out: &mut Vec<Piece>) {
+    let cell = spot.local;
     if tier != 0 {
         return;
     }
     let g = city::inward(cell);
     if g < 0 {
-        for_walls(cell, tier, base, out, |f, _| outer_wall(f, cell));
+        for_walls(spot, tier, base, out, |f, _| outer_wall(f, cell));
     } else {
-        for_walls(cell, tier, base, out, |f, side| inner_wall(f, cell, g, side));
-        for_floors(cell, tier, base, out, |f, ceiling| floor(f, cell, g, ceiling));
+        for_walls(spot, tier, base, out, |f, side| inner_wall(f, cell, g, side));
+        for_floors(spot, tier, base, out, |f, ceiling| floor(f, cell, g, ceiling));
     }
     if cell.z == 0 {
-        free(&mut free_frame(cell, tier, base, out), cell, g);
+        free(&mut free_frame(spot, tier, base, out), cell, g);
     }
 }
 

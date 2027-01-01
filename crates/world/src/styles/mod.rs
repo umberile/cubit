@@ -1,7 +1,7 @@
 //! What the city looks like. The plan is the same in every style; shapes, materials and detail are
 //! not. Each style has one file here, and a matching one in `crates/render/src/styles`.
 
-use crate::city::is_open;
+use crate::city;
 use crate::piece::Piece;
 use glam::{IVec3, Vec3};
 
@@ -47,15 +47,17 @@ impl Style {
     /// Emits every piece of one tier that belongs to `cell`. `base` is the cell's minimum corner
     /// relative to the chunk's origin.
     pub fn build_cell(self, cell: IVec3, tier: u8, base: Vec3, out: &mut Vec<Piece>) {
-        if !is_open(cell) {
+        let Some(spot) = city::spot(cell) else { return };
+        // Only the engraved city has a front towards the open centre.
+        if spot.part == city::Part::Heart && !matches!(self, Style::Engraving | Style::Refined) {
             return;
         }
         match self {
-            Style::Basilica => basilica::build_cell(cell, tier, base, out),
-            Style::Monolith => monolith::build_cell(cell, tier, base, out),
-            Style::Engraving | Style::Refined => engraving::build_cell(cell, tier, base, out),
-            Style::Lattice => lattice::build_cell(cell, tier, base, out),
-            Style::Ossuary => ossuary::build_cell(cell, tier, base, out),
+            Style::Basilica => basilica::build_cell(&spot, tier, base, out),
+            Style::Monolith => monolith::build_cell(&spot, tier, base, out),
+            Style::Engraving | Style::Refined => engraving::build_cell(&spot, tier, base, out),
+            Style::Lattice => lattice::build_cell(&spot, tier, base, out),
+            Style::Ossuary => ossuary::build_cell(&spot, tier, base, out),
         }
     }
 }

@@ -8,7 +8,7 @@
 //! other, because nothing in a perfect city grows by accident. Below the street it did.
 
 use crate::build::*;
-use crate::city;
+use crate::city::{self, Spot};
 use crate::measure::CELL;
 use crate::piece::{Piece, Shape};
 use crate::rng::Rng;
@@ -75,8 +75,9 @@ const NAVE_HALF: f32 = 1.5 * CELL;
 /// Turns an upright shape to point out of a wall or floor, along local Z.
 const OUTWARD: Quat = Quat::from_xyzw(R2, 0.0, 0.0, R2);
 
-pub fn build_cell(cell: IVec3, tier: u8, base: Vec3, out: &mut Vec<Piece>) {
-    for_walls(cell, tier, base, out, |f, side| {
+pub fn build_cell(spot: &Spot, tier: u8, base: Vec3, out: &mut Vec<Piece>) {
+    let cell = spot.local;
+    for_walls(spot, tier, base, out, |f, side| {
         if city::is_outside(cell) {
             outer_wall(f, cell, tier);
         } else if cell.y >= 0 {
@@ -85,9 +86,9 @@ pub fn build_cell(cell: IVec3, tier: u8, base: Vec3, out: &mut Vec<Piece>) {
             lower_wall(f, cell, tier);
         }
     });
-    for_floors(cell, tier, base, out, |f, ceiling| floor(f, cell, ceiling, tier));
+    for_floors(spot, tier, base, out, |f, ceiling| floor(f, cell, ceiling, tier));
     if !city::is_outside(cell) {
-        nave(&mut free_frame(cell, tier, base, out), cell, tier);
+        nave(&mut free_frame(spot, tier, base, out), cell, tier);
     }
 }
 

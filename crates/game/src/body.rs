@@ -1,7 +1,8 @@
 //! The player's body: it walks, runs, jumps, falls, and climbs whatever it can press itself against.
 
 use crate::solid::{Capsule, Solids};
-use cubit_world::{measure::HALF_CITY, STADION};
+use cubit_world::city::{self, Part};
+use cubit_world::measure::cell_at;
 use glam::{DVec3, Vec3};
 
 /// Eye height of an ordinary person, which is what you are.
@@ -290,9 +291,11 @@ impl Body {
         false
     }
 
-    /// Past the gate and far below it, where nothing will ever be under your feet again.
+    /// Outside or in the open centre, and far below the street, where nothing will ever be under your
+    /// feet again.
     pub fn is_lost(&self) -> bool {
-        self.feet.x > HALF_CITY as f64 * STADION && self.feet.y < -1500.0
+        let bottomless = |s: city::Spot| matches!(s.part, Part::Outside | Part::Heart);
+        city::shade(self.feet).height < -1500.0 && city::spot(cell_at(self.feet)).is_some_and(bottomless)
     }
 }
 
@@ -300,7 +303,7 @@ impl Body {
 mod tests {
     use super::*;
     use crate::camera::Camera;
-    use cubit_world::{city, Style};
+    use cubit_world::{city::Address, Style, STADION};
 
     const DT: f32 = 1.0 / 60.0;
 
@@ -408,12 +411,61 @@ mod tests {
         }
     }
 
+    /// Runs one way for a while. Where it ended, and how deep below the start it got.
+    fn run(hall: Address, place: [f64; 3], way: Vec3, seconds: u32) -> (DVec3, f64) {
+        let mut solids = Solids::new(Style::Refined);
+        let start = hall.place(place);
+        let (mut b, mut low) = (Body::standing(start), 0.0f64);
+        for _ in 0..seconds * 60 {
+            b.step(&mut solids, &Wish { walk: way, run: true, ..Wish::default() }, DT);
+            low = low.min(b.feet.y - start.y);
+        }
+        assert_eq!(solids.leaks, 0, "{hall:?} {place:?}: got behind the walls");
+        (b.feet - start, low)
+    }
+
+    #[test]
+    fn the_rest_of_the_city_can_be_walked() {
+        let hall = |side, hall, storey| Address { side, hall, storey };
+        for h in [hall(0, 0, 0), hall(1, 3, 40), hall(3, -20, 155)] {
+            // Crossings lie 8 cells into every 12.
+            let (moved, low) = run(h, [212.5, 0.1, 0.0], Vec3::Z, 90);
+            assert!(moved.z > 450.0 && low > -2.0, "{h:?}: from the street into a side street: {moved} {low}");
+            let (moved, low) = run(h, [212.5, 0.1, 60.5 * STADION - 300.0], Vec3::Z, 90);
+            assert!(moved.z > 450.0 && low > -2.0, "{h:?}: into the next hall: {moved} {low}");
+        }
+        let (moved, low) = run(hall(1, 5, 40), [549.0, 0.1, 20.0], Vec3::NEG_X, 120);
+        assert!(moved.x < -600.0 && low > -2.0, "across a chasm: {moved} {low}");
+        let (moved, low) = run(hall(1, 5, 40), [455.5, 0.1, 400.0], Vec3::NEG_X, 120);
+        assert!(moved.x < -600.0 && low > -2.0, "through a court: {moved} {low}");
+        let (_, low) = run(hall(0, 0, 0), [1004.5, -1290.0, 0.0], Vec3::ZERO, 60);
+        assert!(low < -900.0, "a pit is not open: {low}");
+    }
+
+    #[test]
+    fn the_centre_has_an_edge_and_no_bottom() {
+        let hall = Address { side: 2, hall: 0, storey: 3 };
+        let mut solids = Solids::new(Style::Refined);
+        let mut b = Body::standing(hall.place([5879.0, 0.1, 10.0]));
+        for _ in 0..90 * 60 {
+            if b.is_lost() {
+                return;
+            }
+            b.step(&mut solids, &Wish { walk: Vec3::NEG_X, run: true, ..Wish::default() }, DT);
+        }
+        panic!("still somewhere at {}", b.feet);
+    }
+
     /// Walks up to the walls all over the depths and the street, where cracks would let bodies out.
     #[test]
     fn walls_have_no_cracks_at_their_feet() {
         let mut solids = Solids::new(Style::Refined);
         for g in 1..14 {
             for (height, start) in [(-1290.0, 0.0), (0.5, 250.0)] {
+                if g == 8 && height > 0.0 {
+                    // A street leads away from here.
+                    continue;
+                }
                 for (way, part) in [(Vec3::Z, 0.15), (Vec3::NEG_Z, 0.5), (Vec3::Z, 0.8)] {
                     let mut b = at(g as f64 + part, height, start * way.z as f64);
                     let mut stuck = 0;

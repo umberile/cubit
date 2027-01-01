@@ -5,7 +5,7 @@
 //! things stand out of it, and how dark it gets behind them.
 
 use crate::build::*;
-use crate::city::{self, is_open};
+use crate::city::{self, is_open, Part, Spot};
 use crate::measure::CELL;
 use crate::piece::{Piece, Shape};
 use crate::rng::Rng;
@@ -69,10 +69,14 @@ const INTO_WALL: Quat = Quat::from_xyzw(0.0, R2, 0.0, R2);
 /// Back wall of the deep recesses, behind the face of a wall.
 const RECESS: f32 = 78.0;
 
-pub fn build_cell(cell: IVec3, tier: u8, base: Vec3, out: &mut Vec<Piece>) {
-    for_walls(cell, tier, base, out, |f, side| {
-        let wall = Wall { cell, side };
-        if city::is_outside(cell) {
+pub fn build_cell(spot: &Spot, tier: u8, base: Vec3, out: &mut Vec<Piece>) {
+    let cell = spot.local;
+    // Away from the nave the shader cannot know where the walls are, and is told.
+    let marked = matches!(spot.part, Part::Court | Part::Chasm | Part::Deep(_));
+    for_walls(spot, tier, base, out, |f, side| {
+        f.mark = if marked { side as u8 + 1 } else { 0 };
+        let wall = Wall { spot, cell, side };
+        if city::is_outside(cell) || spot.part == Part::Heart {
             outer_wall(f, cell, tier);
         } else if cell.y >= 0 {
             upper_wall(f, &wall, tier);
@@ -80,31 +84,52 @@ pub fn build_cell(cell: IVec3, tier: u8, base: Vec3, out: &mut Vec<Piece>) {
             lower_wall(f, &wall, tier);
         }
     });
-    for_floors(cell, tier, base, out, |f, ceiling| floor(f, cell, ceiling, tier));
-    if !city::is_outside(cell) {
-        nave(&mut free_frame(cell, tier, base, out), cell, tier);
+    for_floors(spot, tier, base, out, |f, ceiling| {
+        f.mark = if marked { 5 } else { 0 };
+        floor(f, spot, ceiling, tier)
+    });
+    if !city::is_outside(cell) && spot.part != Part::Heart {
+        let mut f = free_frame(spot, tier, base, out);
+        f.mark = if marked { 5 } else { 0 };
+        nave(&mut f, spot, tier);
     }
 }
 
+/// The higher, the fewer figures. Everyone is there at the street, and hardly anyone at the top.
+fn peopled(spot: &Spot, salt: u64) -> bool {
+    spot.storey == 0 || Rng::at(bay(spot), 70 + salt).below(12) as i32 >= spot.storey / 13
+}
+
+/// Four cells along and across, one high: what is decided once for a stretch of wall.
+fn bay(spot: &Spot) -> IVec3 {
+    let c = spot.cell;
+    IVec3::new(city::inward(c).div_euclid(city::BAY), c.y, c.z.div_euclid(4))
+}
+
+/// Red is only under the street.
+fn flesh(spot: &Spot) -> Material {
+    if spot.storey == 0 && spot.cell.y >= -12 { Jasper } else { Rock }
+}
+
 /// One side of one cell.
-struct Wall {
+struct Wall<'a> {
+    spot: &'a Spot,
+    /// As seen from its hall.
     cell: IVec3,
     side: u64,
 }
 
-impl Wall {
+impl Wall<'_> {
     /// Whether this wall continues on the storey `dy` above.
     fn continues(&self, dy: i32) -> bool {
         let behind = [IVec3::Z, IVec3::NEG_Z, IVec3::X, IVec3::NEG_X][self.side as usize];
-        let c = self.cell + IVec3::Y * dy;
+        let c = self.spot.cell + IVec3::Y * dy;
         is_open(c) && !is_open(c + behind)
     }
 
     /// A number shared by four bays of a storey, so that walls have rhythm instead of noise.
     fn theme(&self, count: u32) -> u32 {
-        let c = self.cell;
-        let bay = IVec3::new(city::inward(c).div_euclid(city::BAY), c.y, c.z.div_euclid(4));
-        Rng::at(bay, 7 + self.side).below(count)
+        Rng::at(bay(self.spot), 7 + self.side).below(count)
     }
 
     /// Part of the open southern side of the high nave.
@@ -146,7 +171,8 @@ fn upper_wall(f: &mut Frame, w: &Wall, tier: u8) {
         return window(f, w, tier);
     }
     buttress(f, w, tier);
-    if !w.in_nave() && w.cell.z.abs() > 14 {
+    let crowd = peopled(w.spot, w.side);
+    if w.spot.part == Part::Street && w.cell.z.abs() > 14 {
         // Deep in the side streets the stalls are empty.
         if tier == 0 {
             f.put(POINTED, Ashlar, [0.0, 0.0, -11.0], [LAP, LAP, 11.0]);
@@ -156,10 +182,10 @@ fn upper_wall(f: &mut Frame, w: &Wall, tier: u8) {
     }
     match storey(w.cell.y) {
         Storey::Podium => podium(f, tier),
-        Storey::Frieze => frieze(f, tier),
-        Storey::Lower if w.continues(1) => arcade(f, w, tier),
+        Storey::Frieze => frieze(f, tier, crowd),
+        Storey::Lower if w.continues(1) => arcade(f, w, tier, crowd),
         Storey::Upper if w.continues(-1) => {}
-        _ => frieze(f, tier),
+        _ => frieze(f, tier, crowd),
     }
 }
 
@@ -261,7 +287,7 @@ fn podium(f: &mut Frame, tier: u8) {
 }
 
 /// A band of wall with a row of figures, each in an arch of its own.
-fn frieze(f: &mut Frame, tier: u8) {
+fn frieze(f: &mut Frame, tier: u8, crowd: bool) {
     match tier {
         0 => {
             f.block(Ashlar, [0.0, 0.0, -30.0], [LAP, LAP, 8.0]);
@@ -270,7 +296,9 @@ fn frieze(f: &mut Frame, tier: u8) {
             for i in 0..4 {
                 f.put(POINTED, Ashlar, [-H + (i as f32 + 0.5) * CELL / 4.0, 14.0, -12.0], [CELL / 8.0, 44.0, 11.0]);
             }
-            f.put(CHOIR, Figure, [0.0, -6.0, -13.0], [H, 36.0, 9.0]);
+            if crowd {
+                f.put(CHOIR, Figure, [0.0, -6.0, -13.0], [H, 36.0, 9.0]);
+            }
         }
         1 => {
             f.block(Ashlar, [0.0, -H + 48.5, 1.5], [H, 1.6, 4.0]);
@@ -283,13 +311,13 @@ fn frieze(f: &mut Frame, tier: u8) {
 }
 
 /// An arch two cells tall with ranks of figures rising into the dark behind it.
-fn arcade(f: &mut Frame, w: &Wall, tier: u8) {
+fn arcade(f: &mut Frame, w: &Wall, tier: u8, crowd: bool) {
     let high = w.cell.y >= city::LOWER_VAULT;
     match tier {
         0 => {
             f.put(POINTED, Ashlar, [0.0, H, -11.0], [LAP, H * 2.0, 11.0]);
             f.block(Rock, [0.0, H, -RECESS - 4.0], [LAP, H * 2.0, 6.0]);
-            if !high && w.theme(5) == 0 {
+            if crowd && !high && w.theme(5) == 0 {
                 // One giant alone in the dark.
                 f.block(Rock, [0.0, -H + 15.0, -44.0], [36.0, 15.0, 26.0]);
                 f.put(COLOSSUS, Figure, [0.0, 42.0, -46.0], [54.0, 105.0, 27.0]);
@@ -298,7 +326,7 @@ fn arcade(f: &mut Frame, w: &Wall, tier: u8) {
                 }
                 return;
             }
-            let ranks = if high { 3 } else { 4 };
+            let ranks = if !crowd { 0 } else if high { 3 } else { 4 };
             for i in 0..ranks {
                 let (v, n) = (-H + 10.0 + i as f32 * 46.0, -28.0 - i as f32 * 44.0 / ranks as f32);
                 let front = n + 8.0;
@@ -322,11 +350,12 @@ fn arcade(f: &mut Frame, w: &Wall, tier: u8) {
 }
 
 /// Floors and ceilings of whatever is not open above or below.
-fn floor(f: &mut Frame, cell: IVec3, ceiling: bool, tier: u8) {
+fn floor(f: &mut Frame, spot: &Spot, ceiling: bool, tier: u8) {
+    let (cell, flesh) = (spot.local, flesh(spot));
     if tier != 0 {
         return;
     }
-    if ceiling && cell.y == city::ROOF - 1 {
+    if ceiling && (cell.y == city::ROOF - 1 || spot.part == Part::Court) {
         // There is no roof. The nave ends in light.
         return;
     }
@@ -337,12 +366,12 @@ fn floor(f: &mut Frame, cell: IVec3, ceiling: bool, tier: u8) {
     if cell.y >= 0 {
         f.block(Ashlar, [0.0, 0.0, -5.0], [LAP, LAP, 5.0]);
     } else {
-        f.block(Jasper, [0.0, 0.0, -10.0], [LAP, LAP, 8.0]);
+        f.block(flesh, [0.0, 0.0, -10.0], [LAP, LAP, 8.0]);
         for _ in 0..5 {
             let w = f.rng.range(10.0, 34.0);
             let (u, v) = (f.rng.range(-H + w, H - w), f.rng.range(-H + w, H - w));
             let h = f.rng.range(6.0, 26.0);
-            f.block(Jasper, [u, v, 0.0], [w, w * 0.7, h]);
+            f.block(flesh, [u, v, 0.0], [w, w * 0.7, h]);
         }
     }
 }
@@ -352,16 +381,17 @@ fn floor(f: &mut Frame, cell: IVec3, ceiling: bool, tier: u8) {
 
 /// Two storeys of round arches over a blind one, each with a stair across it.
 fn lower_wall(f: &mut Frame, w: &Wall, tier: u8) {
+    let flesh = flesh(w.spot);
     let tall = w.cell.y.rem_euclid(3) != 0;
     // Stairs zigzag from storey to storey.
     let left = w.cell.y.rem_euclid(2) == 0;
     match tier {
         0 => {
-            f.block(Jasper, [0.0, 0.0, -RECESS - 4.0], [LAP, LAP, 6.0]);
+            f.block(flesh, [0.0, 0.0, -RECESS - 4.0], [LAP, LAP, 6.0]);
             f.block(Rock, [-H, 0.0, -32.0], [20.0, LAP, 46.0]);
             if tall {
                 f.put(ROUND, Rock, [0.0, 0.0, -14.0], [LAP, LAP, 14.0]);
-                f.put(ROUND, Jasper, [0.0, -6.0, -54.0], [LAP, H - 6.0, 9.0]);
+                f.put(ROUND, flesh, [0.0, -6.0, -54.0], [LAP, H - 6.0, 9.0]);
             } else {
                 f.block(Rock, [0.0, 0.0, -14.0], [LAP, LAP, 14.0]);
             }
@@ -446,7 +476,36 @@ fn has_giants(cell: IVec3) -> bool {
     city::inward(cell).rem_euclid(city::BAY) == 1
 }
 
-fn nave(f: &mut Frame, cell: IVec3, tier: u8) {
+/// Something is wrong with one pair of giants in every few kilometres.
+#[derive(Clone, Copy, PartialEq)]
+enum Pair {
+    Whole,
+    /// Only the one on the north side is left.
+    Half,
+    /// Nothing but the plinths.
+    Gone,
+    /// They look inward, like everyone who walks here.
+    Turned,
+}
+
+impl Pair {
+    fn at(spot: &Spot) -> Pair {
+        let g = city::inward(spot.cell);
+        if g < 144 || g.rem_euclid(city::REACH) != 9 {
+            return Pair::Whole;
+        }
+        match Rng::at(spot.cell, 60).below(9) {
+            0 => Pair::Half,
+            1 => Pair::Gone,
+            2 => Pair::Turned,
+            _ => Pair::Whole,
+        }
+    }
+}
+
+fn nave(f: &mut Frame, spot: &Spot, tier: u8) {
+    let cell = spot.local;
+    let chasm = spot.in_chasm();
     let g = city::inward(cell);
     if g == 0 {
         if cell.y == 0 && cell.z == 0 {
@@ -457,12 +516,19 @@ fn nave(f: &mut Frame, cell: IVec3, tier: u8) {
     if cell.z == 0 && cell.y == -1 {
         street(f, city::is_crossing(cell), tier);
     }
-    if cell.z.abs() == 1 && cell.y == -1 {
+    if cell.z.abs() > 1 && cell.y == -1 && spot.part == Part::Street && tier == 0 {
+        // A street without walls or railings, high over its own dark.
+        f.block(Ashlar, [0.0, H - 4.0, 0.0], [22.0, 3.8, LAP]);
+    }
+    if spot.part == Part::Court && cell.y == 0 && tier == 0 {
+        sentinel(f, spot);
+    }
+    if cell.z.abs() == 1 && cell.y == -1 && !chasm {
         walkway(f, cell.z as f32, city::is_crossing(cell), tier);
     }
     if has_giants(cell) && cell.z == 0 {
-        if cell.y == 0 {
-            giants(f, tier, g > city::BAY);
+        if cell.y == 0 && peopled(spot, 9) {
+            giants(f, tier, g > city::BAY, Pair::at(spot));
         }
         if cell.y < 0 {
             pier(f, cell, tier);
@@ -478,8 +544,8 @@ fn nave(f: &mut Frame, cell: IVec3, tier: u8) {
             hangings(f, tier);
             return;
         }
-        let mut plan = Rng::at(cell, 400);
-        if plan.chance(0.34) {
+        let mut plan = Rng::at(spot.cell, 400);
+        if !chasm && !matches!(spot.part, Part::Pit) && plan.chance(0.34) {
             prison_bridge(f, &mut plan, tier);
         }
     }
@@ -533,10 +599,15 @@ fn walkway(f: &mut Frame, side: f32, open_behind: bool, tier: u8) {
     match tier {
         0 => {
             f.block(Ashlar, [0.0, H - 3.0, mid], [H, 3.0, WALKWAY / 2.0]);
-            f.block(Ashlar, [0.0, H - 2.0, edge], [H, 3.2, 1.4]);
             if open_behind {
+                // No kerb where the crossing street arrives.
+                for s in [-1.0, 1.0] {
+                    f.block(Ashlar, [s * (H + 22.0) / 2.0, H - 2.0, edge], [(H - 22.0) / 2.0, 3.2, 1.4]);
+                }
                 // Carry the crossing street over the drop.
-                f.block(Ashlar, [0.0, H - 4.0, -side * 20.0], [22.0, 3.8, H + 6.0]);
+                f.block(Ashlar, [0.0, H - 4.0, -side * 21.0], [22.0, 3.8, 114.0]);
+            } else {
+                f.block(Ashlar, [0.0, H - 2.0, edge], [H, 3.2, 1.4]);
             }
         }
         1 => {
@@ -552,22 +623,26 @@ fn walkway(f: &mut Frame, side: f32, open_behind: bool, tier: u8) {
 
 /// Two giants stand either side of the street, facing the gate. Their upper wings meet over it and
 /// carry the vault, except at the gate itself, where nothing may hide the arch.
-fn giants(f: &mut Frame, tier: u8, raised: bool) {
+fn giants(f: &mut Frame, tier: u8, raised: bool, pair: Pair) {
     let foot = -H + 24.0;
+    let (ahead, facing) = if pair == Pair::Turned { (-1.0, ALONG_NAVE * ABOUT) } else { (1.0, ALONG_NAVE) };
     for s in [-1.0, 1.0] {
         let z = s * COLUMN_Z;
         match tier {
             0 => {
                 f.block(Rock, [0.0, foot - 12.0, z], [62.0, 12.0, 54.0]);
                 f.block(Ashlar, [0.0, foot - 1.0, z], [67.0, 3.0, 59.0]);
-                f.put_rot(COLOSSUS, Figure, [4.0, foot + 284.0, z], [90.0, 284.0, 54.0], ALONG_NAVE);
-                f.put_rot(Shape::COLUMN, Light, [-22.0, foot + 522.0, z], [58.0, 2.5, 58.0], LYING);
+                if pair == Pair::Gone || pair == Pair::Half && s > 0.0 {
+                    continue;
+                }
+                f.put_rot(COLOSSUS, Figure, [ahead * 4.0, foot + 284.0, z], [90.0, 284.0, 54.0], facing);
+                f.put_rot(Shape::COLUMN, Light, [ahead * -22.0, foot + 522.0, z], [58.0, 2.5, 58.0], LYING);
                 if !raised {
                     continue;
                 }
                 for (side, rot) in [(-1.0, ALONG_NAVE), (1.0, ALONG_NAVE * ABOUT)] {
                     // Where two wings meet, one passes just behind the other.
-                    let x = -34.0 - 7.0 * s;
+                    let x = ahead * (-34.0 - 7.0 * s);
                     f.put_rot(WING, Feather, [x, foot + 560.0, z + side * 75.5], [76.0, 240.0, 10.0], rot);
                 }
             }
@@ -580,6 +655,21 @@ fn giants(f: &mut Frame, tier: u8, raised: bool) {
             }
             _ => {}
         }
+    }
+}
+
+/// Four giants without wings, one in each corner of a court, looking at whoever crosses it.
+fn sentinel(f: &mut Frame, spot: &Spot) {
+    let along = city::inward(spot.cell).rem_euclid(city::REACH);
+    if spot.local.z.abs() != city::COURT - 1 || ![22, 30].contains(&along) {
+        return;
+    }
+    let rot = if spot.local.z > 0 { ABOUT } else { Quat::IDENTITY };
+    let foot = -H + 40.0;
+    f.block(Rock, [0.0, foot - 20.0, 0.0], [84.0, 20.0, 60.0]);
+    f.block(Ashlar, [0.0, foot - 1.0, 0.0], [89.0, 3.0, 65.0]);
+    if peopled(spot, 11) {
+        f.put_rot(COLOSSUS, Figure, [0.0, foot + 260.0, 0.0], [82.0, 260.0, 49.0], rot);
     }
 }
 

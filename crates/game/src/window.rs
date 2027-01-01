@@ -12,7 +12,9 @@ use crate::solid::Solids;
 use crate::{shot::summary, streamer::Streamer, tour::Tour};
 use cubit_render::{Page, Renderer, View};
 use cubit_sound::Cue;
-use cubit_world::{measure::HALF_CITY, Style, STADION};
+use cubit_world::city::{shade, Address};
+use cubit_world::measure::{cell_at, HALF_CITY};
+use cubit_world::{Style, STADION};
 use glam::Vec3;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -30,8 +32,9 @@ pub const EXPOSURE: f32 = 1.0;
 
 /// Where that is, for the log.
 fn place(c: &Camera) -> String {
+    let (at, a) = (shade(c.position), Address::of(cell_at(c.position)));
     let inward = HALF_CITY as f64 - c.position.x / STADION;
-    format!("At {inward:.2},{:.1},{:.1}", c.position.y, c.position.z)
+    format!("At {inward:.2},{:.1},{:.1} in hall {},{},{}", at.height, at.across, a.side, a.hall, a.storey)
 }
 
 struct App {
@@ -449,7 +452,7 @@ impl App {
                 Stance::Climbing => "climbing".into(),
             };
             let log = if self.logged { "" } else { " | no log.txt: this folder is read-only" };
-            let p = self.camera.position;
+            let (p, height) = (self.camera.position, shade(self.camera.position).height);
             let loading = match &self.next {
                 Some(next) => format!(" (loading {})", next.style.name()),
                 None => String::new(),
@@ -460,8 +463,8 @@ impl App {
                 self.frames as f64 / elapsed,
                 renderer.stats.gpu_ms,
                 HALF_CITY as f64 - p.x / STADION,
-                p.y.abs(),
-                if p.y < 0.0 { "below" } else { "above" },
+                height.abs(),
+                if height < 0.0 { "below" } else { "above" },
                 summary(renderer),
             ));
             self.titled = now;

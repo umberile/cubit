@@ -13,5 +13,5 @@ pub mod styles;
 
 pub use measure::{CUBIT, STADION};
 pub use piece::{Piece, Shape};
-pub use stream::{generate, wanted, ChunkGeometry, ChunkId, TIERS};
+pub use stream::{generate, wanted, wants, ChunkGeometry, ChunkId, TIERS};
 pub use styles::Style;

@@ -4,7 +4,7 @@
 //! Everything here obeys the rule in `rng.rs`: no trigonometry, so that every machine builds the
 //! same city.
 
-use crate::city::{is_open, is_outside};
+use crate::city::{is_open, is_outside, Part, Spot};
 use crate::measure::CELL;
 use crate::piece::{Piece, Shape};
 use crate::rng::Rng;
@@ -36,6 +36,8 @@ pub struct Frame<'a> {
     pub origin: Vec3,
     pub rot: Quat,
     pub rng: Rng,
+    /// Goes with the material, in its upper four bits.
+    pub mark: u8,
 }
 
 impl Frame<'_> {
@@ -49,7 +51,7 @@ impl Frame<'_> {
             half: half.into(),
             rot: self.rot * rot,
             shape,
-            material: material.into(),
+            material: material.into() | self.mark << 4,
             seed: self.rng.next_u32() as u16,
         });
     }
@@ -86,7 +88,8 @@ impl Frame<'_> {
 
 /// Calls `dress` once for each side of an open cell that has a solid neighbour. The second
 /// argument says which side: 0 south, 1 north, 2 east, 3 west.
-pub fn for_walls(cell: IVec3, tier: u8, base: Vec3, out: &mut Vec<Piece>, mut dress: impl FnMut(&mut Frame, u64)) {
+pub fn for_walls(spot: &Spot, tier: u8, base: Vec3, out: &mut Vec<Piece>, mut dress: impl FnMut(&mut Frame, u64)) {
+    let cell = spot.cell;
     let walls = [
         (IVec3::Z, Quat::from_xyzw(0.0, 1.0, 0.0, 0.0)),
         (IVec3::NEG_Z, Quat::IDENTITY),
@@ -94,7 +97,8 @@ pub fn for_walls(cell: IVec3, tier: u8, base: Vec3, out: &mut Vec<Piece>, mut dr
         (IVec3::NEG_X, Quat::from_xyzw(0.0, R2, 0.0, R2)),
     ];
     for (i, (dir, rot)) in walls.into_iter().enumerate() {
-        if is_open(cell + dir) {
+        // The open centre has only the front of the city, which faces it.
+        if is_open(cell + dir) || i != 2 && spot.part == Part::Heart {
             continue;
         }
         let mut f = Frame {
@@ -102,6 +106,7 @@ pub fn for_walls(cell: IVec3, tier: u8, base: Vec3, out: &mut Vec<Piece>, mut dr
             rot,
             rng: Rng::at(cell, 100 + i as u64 * 10 + tier as u64),
             out,
+            mark: 0,
         };
         dress(&mut f, i as u64);
     }
@@ -109,7 +114,8 @@ pub fn for_walls(cell: IVec3, tier: u8, base: Vec3, out: &mut Vec<Piece>, mut dr
 
 /// Calls `dress` for the floor (false) and ceiling (true) of an open cell, where they exist.
 /// Local Z points into the open space.
-pub fn for_floors(cell: IVec3, tier: u8, base: Vec3, out: &mut Vec<Piece>, mut dress: impl FnMut(&mut Frame, bool)) {
+pub fn for_floors(spot: &Spot, tier: u8, base: Vec3, out: &mut Vec<Piece>, mut dress: impl FnMut(&mut Frame, bool)) {
+    let cell = spot.cell;
     for (i, (dir, rot)) in [
         (IVec3::NEG_Y, Quat::from_xyzw(-R2, 0.0, 0.0, R2)),
         (IVec3::Y, Quat::from_xyzw(R2, 0.0, 0.0, R2)),
@@ -117,7 +123,7 @@ pub fn for_floors(cell: IVec3, tier: u8, base: Vec3, out: &mut Vec<Piece>, mut d
     .into_iter()
     .enumerate()
     {
-        if is_open(cell + dir) || is_outside(cell) {
+        if is_outside(cell) || spot.part == Part::Heart || is_open(cell + dir) {
             continue;
         }
         let mut f = Frame {
@@ -125,12 +131,13 @@ pub fn for_floors(cell: IVec3, tier: u8, base: Vec3, out: &mut Vec<Piece>, mut d
             rot,
             rng: Rng::at(cell, 200 + i as u64 * 10 + tier as u64),
             out,
+            mark: 0,
         };
         dress(&mut f, i == 1);
     }
 }
 
 /// A frame at the centre of a cell, aligned with the world, for structures that stand free.
-pub fn free_frame(cell: IVec3, tier: u8, base: Vec3, out: &mut Vec<Piece>) -> Frame<'_> {
-    Frame { origin: base + Vec3::splat(H), rot: Quat::IDENTITY, rng: Rng::at(cell, 300 + tier as u64), out }
+pub fn free_frame<'a>(spot: &Spot, tier: u8, base: Vec3, out: &'a mut Vec<Piece>) -> Frame<'a> {
+    Frame { origin: base + Vec3::splat(H), rot: Quat::IDENTITY, rng: Rng::at(spot.cell, 300 + tier as u64), out, mark: 0 }
 }

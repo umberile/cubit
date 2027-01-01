@@ -2,7 +2,7 @@
 
 use cubit_render::Renderer;
 use cubit_world::measure::cell_at;
-use cubit_world::{generate, stream::KEEP, wanted, ChunkGeometry, ChunkId, Style, TIERS};
+use cubit_world::{generate, stream::KEEP, wanted, wants, ChunkGeometry, ChunkId, Style};
 use glam::{DVec3, IVec3};
 use std::collections::HashSet;
 use std::sync::{mpsc, Arc, Condvar, Mutex};
@@ -64,10 +64,9 @@ impl Streamer {
         let cell = cell_at(camera);
         if self.centre != Some(cell) {
             self.centre = Some(cell);
-            let far = |id: &ChunkId| id.distance(camera) > TIERS[id.tier as usize].radius * KEEP;
             let style = self.style;
             self.loaded.retain(|id| {
-                let gone = far(id);
+                let gone = !wants(camera, *id, KEEP);
                 if gone {
                     renderer.remove_chunk(style, *id);
                 }
@@ -91,8 +90,7 @@ impl Streamer {
         for (id, geometry) in self.results.try_iter() {
             self.pending.remove(&id);
             // It may have been outrun while it was being generated.
-            let near = id.distance(camera) <= TIERS[id.tier as usize].radius * KEEP;
-            if near && renderer.add_chunk(self.style, id, &geometry) {
+            if wants(camera, id, KEEP) && renderer.add_chunk(self.style, id, &geometry) {
                 self.loaded.insert(id);
             }
         }

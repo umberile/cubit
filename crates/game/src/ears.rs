@@ -4,7 +4,7 @@ use crate::body::Stance;
 use crate::log;
 use crate::player::{Event, Player};
 use cubit_sound::{Cue, Scene, Speaker};
-use cubit_world::{measure::HALF_CITY, STADION};
+use cubit_world::{city::shade, STADION};
 use glam::DVec3;
 
 /// Metres between two hand holds.
@@ -101,11 +101,12 @@ impl Ears {
 
     /// Once per frame. Without a body only the city is heard.
     pub fn follow(&mut self, eye: DVec3, body: Option<(&Player, Option<Event>)>, dt: f32) {
-        let inward = HALF_CITY as f64 - eye.x / STADION;
+        let here = shade(eye);
+        let inward = here.inward as f64 / STADION;
         let mut scene = Scene {
             volume: 0.0,
             inside: (inward * 2.0 + 1.0).clamp(0.0, 1.0) as f32,
-            depth: depth(eye.y),
+            depth: depth(here.height as f64),
             // Purer towards the heart, without ever arriving: the first step is the largest.
             purity: (1.0 - 0.75 * (-inward.max(0.0) / 40.0).exp()) as f32,
             body: 0.0,

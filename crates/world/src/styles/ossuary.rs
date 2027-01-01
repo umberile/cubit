@@ -9,7 +9,7 @@
 //! grown at.
 
 use crate::build::*;
-use crate::city;
+use crate::city::{self, Spot};
 use crate::measure::CELL;
 use crate::piece::{Piece, Shape};
 use glam::{IVec3, Quat, Vec3};
@@ -70,8 +70,9 @@ const WALL_HALF: [f32; 3] = [LAP, LAP, 24.0];
 /// Length of one vertebra of the street.
 const VERTEBRA_STEP: f32 = CELL / 4.0;
 
-pub fn build_cell(cell: IVec3, tier: u8, base: Vec3, out: &mut Vec<Piece>) {
-    for_walls(cell, tier, base, out, |f, side| {
+pub fn build_cell(spot: &Spot, tier: u8, base: Vec3, out: &mut Vec<Piece>) {
+    let cell = spot.local;
+    for_walls(spot, tier, base, out, |f, side| {
         // The mouth of the city bends down over the wall under the gate, on both sides of it.
         let under_gate = [(-1, 3), (1, 2)].contains(&(city::inward(cell), side)) && cell.y == -1 && cell.z.abs() <= 1;
         if under_gate {
@@ -85,7 +86,7 @@ pub fn build_cell(cell: IVec3, tier: u8, base: Vec3, out: &mut Vec<Piece>) {
             lower_wall(f, tier);
         }
     });
-    for_floors(cell, tier, base, out, |f, ceiling| {
+    for_floors(spot, tier, base, out, |f, ceiling| {
         // The nave has no roof: what light there is comes in from above.
         let open_sky = ceiling && cell.y == city::ROOF - 1;
         // The floor of the gate is part of its mouth.
@@ -95,7 +96,7 @@ pub fn build_cell(cell: IVec3, tier: u8, base: Vec3, out: &mut Vec<Piece>) {
         }
     });
     if !city::is_outside(cell) {
-        nave(&mut free_frame(cell, tier, base, out), cell, tier);
+        nave(&mut free_frame(spot, tier, base, out), cell, spot.cell, tier);
     }
 }
 
@@ -260,7 +261,7 @@ fn barnacles(f: &mut Frame, cell: IVec3) {
 // ---------------------------------------------------------------------------------------------
 // Structures standing free in the nave. The frame's origin is the centre of the cell.
 
-fn nave(f: &mut Frame, cell: IVec3, tier: u8) {
+fn nave(f: &mut Frame, cell: IVec3, world: IVec3, tier: u8) {
     if city::inward(cell) == 0 {
         if cell.y == 0 && cell.z == 0 {
             gate(f, tier);
@@ -279,7 +280,7 @@ fn nave(f: &mut Frame, cell: IVec3, tier: u8) {
         high_ring(f, CELL * 3.5, CELL * 24.0);
     }
     if tier == 0 && [(2, city::LOWER_VAULT), (3, city::UPPER_VAULT)].contains(&(cell.z.abs(), cell.y)) {
-        ledge(f, cell);
+        ledge(f, cell, world);
     }
     if cell.z.abs() == 1 && cell.y == 0 {
         walkway(f, cell.z as f32, tier);
@@ -318,8 +319,8 @@ fn vault(f: &mut Frame, cell: IVec3, tier: u8) {
 }
 
 /// The rounded edge of a ledge, where the nave widens.
-fn ledge(f: &mut Frame, cell: IVec3) {
-    if !city::is_open(cell - IVec3::Y) {
+fn ledge(f: &mut Frame, cell: IVec3, world: IVec3) {
+    if !city::is_open(world - IVec3::Y) {
         f.put_rot(CORD, Bone, [0.0, -H + 6.0, -cell.z.signum() as f32 * (H - 6.0)], [26.0, LAP, 26.0], LYING);
     }
 }
