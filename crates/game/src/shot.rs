@@ -1,7 +1,7 @@
 //! Pictures without a window: for checking changes, and for machines with no screen.
 
 use crate::{camera::Camera, lamp, menu::Menu, settings::Settings, streamer::Streamer, window::EXPOSURE, window::FOV_Y};
-use cubit_render::{Hands, Page, Renderer, View};
+use cubit_render::{Hands, Page, Renderer, Stats, View};
 use cubit_world::Style;
 use std::{fs::File, io::BufWriter, time::Duration};
 
@@ -16,13 +16,18 @@ pub struct Shot<'a> {
     pub hands: Option<Hands>,
     /// With the menu open.
     pub menu: bool,
+    /// Leaving out what is behind walls.
+    pub hiding: bool,
     pub settings: Settings,
 }
 
 pub fn take(shot: Shot) -> Result<(), String> {
-    let Shot { path, size: (width, height), camera, style, lamp, turning, hands, menu, settings } = shot;
+    let Shot { path, size: (width, height), camera, style, lamp, turning, hands, menu, hiding, settings } = shot;
     let mut renderer = Renderer::offscreen(width, height)?;
     renderer.set_resolution(settings.resolution());
+    if hiding {
+        renderer.set_hiding(true)?;
+    }
     let mut streamer = Streamer::new(style);
     // Look away while loading, so that waiting for uploads costs almost nothing to draw.
     let away = View {
@@ -67,5 +72,18 @@ pub fn take(shot: Shot) -> Result<(), String> {
 
 pub fn summary(r: &Renderer) -> String {
     let s = r.stats;
-    format!("{} pieces, {:.1}M triangles, {} draws", s.pieces, s.triangles as f64 / 1e6, s.draws)
+    format!("{} pieces, {:.1}M triangles, {} draws{}", s.pieces, s.triangles as f64 / 1e6, s.draws, hidden(&s))
+}
+
+/// What hiding left of the city, if it is on.
+pub fn hidden(s: &Stats) -> String {
+    let Some(c) = s.sifted else { return String::new() };
+    let m = |triangles: u32| triangles as f64 / 1e6;
+    format!(
+        ", city {:.2}M of {:.2}M triangles, {} pieces hidden, walls {:.2}M",
+        m(c.triangles),
+        s.city as f64 / 1e6,
+        c.hidden,
+        m(c.wall_triangles)
+    )
 }

@@ -1,0 +1,19 @@
+#version 460
+
+// The first level of the pyramid: for every 2x2 pixels, the depth of the farthest wall in them.
+// All four samples of a pixel count, or a gap narrower than a pixel would be overlooked.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2DMS walls;
+layout(set = 0, binding = 1, r32f) writeonly uniform image2D level;
+
+void main() {
+    ivec2 to = ivec2(gl_GlobalInvocationID.xy), size = textureSize(walls);
+    // The pyramid is larger than the picture. Outside it there is nothing to see past.
+    float farthest = 1.0;
+    for (int i = 0; i < 16; i++) {
+        ivec2 from = to * 2 + ivec2(i & 1, (i >> 1) & 1);
+        if (all(lessThan(from, size))) farthest = min(farthest, texelFetch(walls, from, i >> 2).r);
+    }
+    if (all(lessThan(to, imageSize(level)))) imageStore(level, to, vec4(farthest));
+}

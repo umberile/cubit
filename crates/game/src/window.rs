@@ -66,6 +66,8 @@ struct App {
     tour: Option<Tour>,
     /// Close when the tour is over.
     measure: bool,
+    /// Whether what is behind walls is left out. During a tour the tour decides.
+    hiding: bool,
     size: (u32, u32),
     logged: bool,
     tally: Tally,
@@ -73,6 +75,7 @@ struct App {
     /// Long frames written to the log so far.
     hitches: u32,
     was_full: bool,
+    was_crowded: bool,
     /// Since when something has been missing.
     loading: Option<Instant>,
     leaks: u32,
@@ -92,13 +95,14 @@ pub struct Start {
     pub lamp: bool,
     pub flying: bool,
     pub measure: bool,
+    pub hiding: bool,
     pub size: (u32, u32),
     /// Whether there is a `log.txt`.
     pub logged: bool,
 }
 
 pub fn open(start: Start) -> Result<(), String> {
-    let Start { camera, settings, style, lamp, flying, measure, size, logged } = start;
+    let Start { camera, settings, style, lamp, flying, measure, hiding, size, logged } = start;
     let events = EventLoop::new().map_err(|e| format!("Could not start the window system: {e}"))?;
     events.set_control_flow(ControlFlow::Poll);
     let now = Instant::now();
@@ -123,12 +127,14 @@ pub fn open(start: Start) -> Result<(), String> {
         quit: false,
         tour: None,
         measure,
+        hiding,
         size,
         logged,
         tally: Tally::default(),
         tallied: now,
         hitches: 0,
         was_full: false,
+        was_crowded: false,
         loading: Some(now),
         leaks: 0,
         held: HashSet::new(),
@@ -157,6 +163,9 @@ impl App {
         self.renderer = Some(renderer);
         self.window = Some(window);
         self.apply();
+        if self.hiding {
+            self.hiding = self.hide(true);
+        }
         // Creating all that is not a frame.
         (self.last, self.tallied) = (Instant::now(), Instant::now());
         if self.measure {
@@ -196,6 +205,16 @@ impl App {
                 w.set_fullscreen(full.then_some(Fullscreen::Borderless(None)));
             }
         }
+    }
+
+    /// Switches hiding on or off, and says so. Returns whether it is on now.
+    fn hide(&mut self, on: bool) -> bool {
+        let Some(r) = &mut self.renderer else { return on };
+        match r.set_hiding(on) {
+            Ok(()) => log::line(if on { "hiding: on. What is behind walls is left out" } else { "hiding: off" }),
+            Err(e) => log::line(&format!("hiding: stays off, because {e}")),
+        }
+        r.is_hiding()
     }
 
     fn save(&mut self) -> bool {
@@ -261,6 +280,8 @@ impl App {
         self.motion.forget();
         if let Some(r) = &mut self.renderer {
             r.set_paced(self.settings.is_on(Setting::VSync));
+            // If it was on before, it can be again.
+            let _ = r.set_hiding(self.hiding);
         }
         (self.tally, self.tallied) = (Tally::default(), Instant::now());
     }
@@ -275,6 +296,7 @@ impl App {
         }
         match code {
             KeyCode::Escape => self.open_menu(),
+            KeyCode::F10 => self.hiding = self.hide(!self.hiding),
             KeyCode::F12 => self.start_tour(),
             KeyCode::Space => self.jump = true,
             KeyCode::KeyH => self.player.looking = !self.player.looking,
@@ -356,6 +378,13 @@ impl App {
         let before = self.camera.position;
         let mut toured = false;
         let mut event = None;
+        if let Some(tour) = self.tour.as_mut().filter(|t| t.hiding != renderer.is_hiding()) {
+            if let Err(e) = renderer.set_hiding(tour.hiding) {
+                log::line(&format!("TOUR: finished early. Hiding stays off, because {e}"));
+                self.end_tour();
+                return Ok(self.measure);
+            }
+        }
         if let Some(tour) = &mut self.tour {
             let settled = self.streamer.is_settled() && renderer.is_settled() && self.next.is_none();
             match tour.follow(ms, settled, &renderer.stats) {
@@ -489,6 +518,10 @@ impl App {
         if renderer.is_full() && !self.was_full {
             self.was_full = true;
             log::line("FULL: some of the city does not fit and is missing");
+        }
+        if renderer.is_crowded() && !self.was_crowded {
+            self.was_crowded = true;
+            log::line("hiding: more is in view than it has room for. Such frames are drawn without it");
         }
         if self.tour.is_some() {
             return;

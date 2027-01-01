@@ -1,0 +1,13 @@
+#version 460
+#include "hide/sift.glsl"
+
+// Chooses the walls that others can hide behind. A poor choice costs time, but hides nothing wrongly.
+
+bool skips(Seen piece) {
+    // Big means big to the eye, in two directions: a long thin bar hides nothing.
+    vec3 h = piece.halfSize;
+    float second = max(min(h.x, h.y), min(max(h.x, h.y), h.z));
+    return second < 0.01 * length(piece.centre);
+}
+
+void main() { sift(true); }

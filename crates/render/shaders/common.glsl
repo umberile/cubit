@@ -6,11 +6,15 @@
 struct Vertex { vec3 pos; vec3 inset; vec3 normal; };
 struct Instance { vec3 pos; vec3 halfSize; uint rot0; uint rot1; uint tag; };
 struct Draw { vec3 origin; float radius; };
+// Up to 64 pieces of one shape and one chunk, when what is hidden is left out. See crates/render/src/cull.rs.
+struct Batch { vec3 origin; float radius; uint first; uint count; uint slot; uint indexCount; uint firstIndex; };
 struct HandVertex { vec3 pos; vec3 normal; vec3 rest; vec2 way; vec3 mark; float open; uint kind; };
 
 layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer Vertices { Vertex at[]; };
 layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer Instances { Instance at[]; };
 layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer Draws { Draw at[]; };
+layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer Batches { Batch at[]; };
+layout(buffer_reference, scalar, buffer_reference_align = 4) buffer Places { uint at[]; };
 layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer HandVertices { HandVertex at[]; };
 
 // Your hands are drawn this much smaller and nearer than they are. That looks the same, and keeps
@@ -48,12 +52,17 @@ layout(buffer_reference, scalar, buffer_reference_align = 16) readonly buffer Fr
     vec3 lampAim;
     mat4 lampProj;                 // from there to its layer of the shadow map
     vec3 phase;                    // like inward, height and across, but small anywhere: for patterns
+    Batches batches;
+    Places visible;                // where the pieces are that are left of each batch
 };
 
+#ifndef OWN_PUSH
 layout(push_constant, scalar) uniform Push {
     Frame frame;
-    vec4 params;   // scene passes: x = which camera (0 the player, 1-4 a shadow cascade, 5 the lamp), y = first draw
+    vec4 params;   // scene passes: x = which camera (0 the player, 1-4 a shadow cascade, 5 the lamp), y = first draw,
+                   // z = 1 if draws are batches and only `visible` pieces are drawn
 } push;
+#endif
 
 #define F push.frame
 

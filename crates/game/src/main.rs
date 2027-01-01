@@ -33,6 +33,7 @@ cubit
                              Goes before --at
   cubit --fly                start flying instead of walking
   cubit --measure            go on the measuring tour, write log.txt, and close
+  cubit --hiding             leave out what is behind walls. The same picture, maybe sooner
   cubit --shot FILE.png      draw one picture without opening a window
         --size 1920x1080     size of that picture, or of the window
         --turning 60         as if the camera were turning, in degrees per second
@@ -59,7 +60,7 @@ fn run() -> Result<(), String> {
     let mut size = None;
     let mut lamp = true;
     let mut hands = None;
-    let (mut flying, mut measure, mut menu) = (false, false, false);
+    let (mut flying, mut measure, mut menu, mut hiding) = (false, false, false, false);
     let mut settings = Settings::default();
     let mut hall = camera::EAST;
     let (mut gold, mut wounds) = (0, 1);
@@ -130,6 +131,7 @@ fn run() -> Result<(), String> {
             "--no-lamp" => lamp = false,
             "--fly" => flying = true,
             "--measure" => measure = true,
+            "--hiding" => hiding = true,
             "--hands" => {
                 let name = value("a pose")?;
                 let doing = hands::Doing::ALL.into_iter().find(|d| d.0 == name);
@@ -147,11 +149,11 @@ fn run() -> Result<(), String> {
     match shot {
         Some(path) => {
             let hands = hands.map(|d| hands::Wounds::with(gold, wounds).on(hands::Motion::new(d).poses(0.0, 0.0, d)));
-            shot::take(shot::Shot { path: &path, size: size.unwrap_or((1920, 1080)), camera, style, lamp, turning, hands, menu, settings })
+            shot::take(shot::Shot { path: &path, size: size.unwrap_or((1920, 1080)), camera, style, lamp, turning, hands, menu, hiding, settings })
         }
         None => {
             let logged = log::open();
-            let result = window::open(window::Start { camera, settings: Settings::load(), style, lamp, flying, measure, size: size.unwrap_or((1600, 900)), logged });
+            let result = window::open(window::Start { camera, settings: Settings::load(), style, lamp, flying, measure, hiding, size: size.unwrap_or((1600, 900)), logged });
             if let Err(e) = &result {
                 log::line(&format!("STOPPED: {e}"));
             }
