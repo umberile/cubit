@@ -1,9 +1,15 @@
 // Release builds are windowed programs on Windows, without a console behind them.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod body;
 mod camera;
+mod hands;
+mod log;
+mod player;
 mod shot;
+mod solid;
 mod streamer;
+mod tour;
 mod window;
 
 use cubit_world::Style;
@@ -17,10 +23,14 @@ cubit
   cubit --view NAME          start at: arrival, gate, nave, below, outside
   cubit --at I,H,A,Y,P       start anywhere: stadia inside the gate, metres above the street,
                              metres across it, and the direction in degrees: left, up
+  cubit --fly                start flying instead of walking
+  cubit --measure            go on the measuring tour, write log.txt, and close
   cubit --shot FILE.png      draw one picture without opening a window
-        --size 1920x1080     size of that picture
+        --size 1920x1080     size of that picture, or of the window
         --turning 60         as if the camera were turning, in degrees per second
         --no-lamp            put out the lamp
+        --hands POSE         show your hands: idle, run, fall, climb, look
+        --gold N --wounds N  how many of their wounds are closed with gold, and how many are open
 ";
 
 fn main() {
@@ -35,8 +45,11 @@ fn run() -> Result<(), String> {
     let mut turning = 0.0f32;
     let mut style = Style::Refined;
     let mut shot = None;
-    let mut size = (1920, 1080);
+    let mut size = None;
     let mut lamp = true;
+    let mut hands = None;
+    let (mut flying, mut measure) = (false, false);
+    let (mut gold, mut wounds) = (0, 1);
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = |what: &str| args.next().ok_or(format!("{arg} needs {what}\n\n{HELP}"));
@@ -48,6 +61,7 @@ fn run() -> Result<(), String> {
                     .position(|v| v.0 == name)
                     .ok_or(format!("There is no view called {name}\n\n{HELP}"))?;
                 camera = camera::Camera::at_view(view);
+                flying = view > 0;
             }
             "--style" => {
                 let name = value("a name")?;
@@ -59,13 +73,14 @@ fn run() -> Result<(), String> {
             "--shot" => shot = Some(value("a file name")?),
             "--size" => {
                 let text = value("a size like 1920x1080")?;
-                size = text
+                let parsed = text
                     .split_once('x')
                     .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
                     .filter(|&(w, h): &(u32, u32)| (16..=8192).contains(&w) && (16..=8192).contains(&h))
                     // More than 8K takes more memory than a 6 GB card has.
                     .filter(|&(w, h)| w * h <= 7680 * 4320)
                     .ok_or(format!("{text} is not a usable size\n\n{HELP}"))?;
+                size = Some(parsed);
             }
             "--at" => {
                 let text = value("five numbers, like 1.4,1.68,14,-6,9")?;
@@ -80,6 +95,15 @@ fn run() -> Result<(), String> {
                 turning = text.parse::<f32>().map_err(|_| format!("{text} is not a number\n\n{HELP}"))?.to_radians();
             }
             "--no-lamp" => lamp = false,
+            "--fly" => flying = true,
+            "--measure" => measure = true,
+            "--hands" => {
+                let name = value("a pose")?;
+                let doing = hands::Doing::ALL.into_iter().find(|d| d.0 == name);
+                hands = Some(doing.ok_or(format!("There is no pose called {name}\n\n{HELP}"))?.1);
+            }
+            "--gold" => gold = value("a number")?.parse().map_err(|_| HELP)?,
+            "--wounds" => wounds = value("a number")?.parse().map_err(|_| HELP)?,
             "--help" | "-h" => {
                 report("cubit", HELP);
                 return Ok(());
@@ -88,8 +112,18 @@ fn run() -> Result<(), String> {
         }
     }
     match shot {
-        Some(path) => shot::take(&path, size, camera, style, lamp, turning),
-        None => window::open(camera, style, lamp),
+        Some(path) => {
+            let hands = hands.map(|d| hands::Wounds::with(gold, wounds).on(hands::Motion::new(d).poses(0.0, 0.0, d)));
+            shot::take(&path, size.unwrap_or((1920, 1080)), camera, style, lamp, turning, hands)
+        }
+        None => {
+            let logged = log::open();
+            let result = window::open(window::Start { camera, style, lamp, flying, measure, size: size.unwrap_or((1600, 900)), logged });
+            if let Err(e) = &result {
+                log::line(&format!("STOPPED: {e}"));
+            }
+            result
+        }
     }
 }
 

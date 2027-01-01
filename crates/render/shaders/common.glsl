@@ -6,10 +6,19 @@
 struct Vertex { vec3 pos; vec3 inset; vec3 normal; };
 struct Instance { vec3 pos; vec3 halfSize; uint rot0; uint rot1; uint tag; };
 struct Draw { vec3 origin; float radius; };
+struct HandVertex { vec3 pos; vec3 normal; vec3 rest; vec2 way; vec3 mark; float open; uint kind; };
 
 layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer Vertices { Vertex at[]; };
 layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer Instances { Instance at[]; };
 layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer Draws { Draw at[]; };
+layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer HandVertices { HandVertex at[]; };
+
+// Your hands are drawn this much smaller and nearer than they are. That looks the same, and keeps
+// them in front of a wall you stand against.
+const float HAND_SCALE = 0.3;
+// Whatever is nearer than this is a hand. The body keeps its eyes further from everything else.
+const float HAND_REACH = 0.25;
+const uint SEAM_COUNT = 6, SEAM_POINTS = 24;
 
 layout(buffer_reference, scalar, buffer_reference_align = 16) readonly buffer Frame {
     mat4 viewProj;
@@ -26,11 +35,15 @@ layout(buffer_reference, scalar, buffer_reference_align = 16) readonly buffer Fr
     Vertices vertices;
     Instances instances;
     Draws draws;
+    HandVertices hands;
     vec3 sun;     float hasSun;    // direction towards the sun, for styles that have one
     vec4 shadowTexel;              // metres per shadow texel, for each cascade
     mat4 shadowProj[4];
     vec3 turn;                     // how fast the camera turns, radians per second around each axis
     vec3 velocity;                 // and moves, metres per second
+    float closed;                  // 1 when your eyes are shut
+    vec2 seamState[SEAM_COUNT];    // how much of each seam is open, and how much of that is gold
+    vec4 seams[SEAM_COUNT * SEAM_POINTS];   // places on the hand at rest, and how far along
 };
 
 layout(push_constant, scalar) uniform Push {

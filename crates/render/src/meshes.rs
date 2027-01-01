@@ -1,7 +1,8 @@
 //! The four shapes, as vertices the scene shader stretches to size.
 
 use bytemuck::{Pod, Zeroable};
-use cubit_world::Shape;
+use crate::styles::look;
+use cubit_world::{Shape, Style};
 use glam::Vec3;
 use std::ops::Range;
 
@@ -93,6 +94,38 @@ impl Meshes {
             self.tri(ids[0], ids[i], ids[i + 1]);
         }
     }
+}
+
+/// One corner of a shape's triangle, for anything that needs to touch what is drawn.
+#[derive(Clone, Copy, Debug)]
+pub struct Corner {
+    /// Inside the box from -1 to 1.
+    pub pos: Vec3,
+    /// Axes along which it is pulled in by the bevel.
+    pub inset: Vec3,
+}
+
+impl Corner {
+    /// Where the corner of a piece of this half-size is, before it is turned. Must match `scene.vert`.
+    pub fn place(&self, half: Vec3) -> Vec3 {
+        let bevel = (0.22 * half.min_element()).min(0.45);
+        self.pos * half - self.pos.signum() * self.inset * bevel
+    }
+}
+
+/// The triangles of every shape slot of a style, exactly as they are drawn up close.
+pub fn solid_shapes(style: Style) -> Vec<Vec<[Corner; 3]>> {
+    let mut m = Meshes::default();
+    let mut set = m.common();
+    (look(style).shapes)(&mut m, &mut set);
+    let corner = |i: u32| {
+        let v = &m.vertices[i as usize];
+        Corner { pos: v.pos.into(), inset: v.inset.into() }
+    };
+    let triangles = |r: &Range<u32>| -> Vec<[Corner; 3]> {
+        m.indices[r.start as usize..r.end as usize].chunks(3).map(|t| [corner(t[0]), corner(t[1]), corner(t[2])]).collect()
+    };
+    set.near.iter().map(triangles).collect()
 }
 
 fn axis(i: usize) -> Vec3 {
@@ -226,8 +259,6 @@ fn crystal(m: &mut Meshes) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::styles::look;
-    use cubit_world::Style;
 
     fn place(v: &Vertex) -> Vec3 {
         Vec3::from(v.pos) - Vec3::from(v.pos).signum() * Vec3::from(v.inset) * 0.1

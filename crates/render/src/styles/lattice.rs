@@ -29,6 +29,7 @@ pub fn look() -> Look {
             shader: spirv!("lattice_glass.frag"),
             shapes: &[shape::CLEAR_PRISM, shape::CLEAR_SPIRE, shape::CLEAR_OCTA, shape::CLEAR_SLAB],
         }),
+        hand: None,
         sun: None,
         shapes,
     }

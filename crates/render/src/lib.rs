@@ -5,20 +5,26 @@
 //! Styles without a sun or glass skip those steps.
 
 mod gpu;
+mod hands;
 mod meshes;
 mod output;
 mod pool;
+mod sculpt;
 mod styles;
 mod targets;
 
-pub use gpu::Fallible;
+pub use hands::{HandPose, Hands, SEAMS};
+pub use meshes::{solid_shapes, Corner};
+
+pub use gpu::{Fallible, Hardware};
 
 use ash::vk;
 use bytemuck::{Pod, Zeroable};
 use cubit_world::{measure::HALF_CITY, ChunkGeometry, ChunkId, Shape, Style, STADION, TIERS};
-use glam::{DVec3, Mat4, Vec3, Vec4};
+use glam::{DVec3, Mat3, Mat4, Vec3, Vec4};
 use gpu::{vk_err, whole, Buffer, Gpu, Image};
 use gpu_allocator::MemoryLocation;
+use hands::{HandModel, HandVertex};
 use meshes::{Meshes, ShapeSet};
 use output::{Output, Window};
 use pool::RangePool;
@@ -29,12 +35,18 @@ use styles::look;
 use targets::{Pipelines, Shadow, Targets, CASCADES, PUSH_STAGES, SHADOW_SIZE};
 
 const FRAMES: usize = 2;
+/// Moments timed in every frame: the start, and the end of each stage.
+const TICKS: u32 = STAGES.len() as u32 + 1;
 /// Room for two styles at once, while one replaces the other.
 const MAX_INSTANCES: u32 = 2_500_000;
 const MAX_DRAWS: usize = 65_536;
 /// Most geometry copied to the GPU in one frame, so that streaming cannot cause a hitch.
 const UPLOAD_BYTES: usize = 4 << 20;
-const NEAR: f32 = 0.1;
+const NEAR: f32 = 0.05;
+/// Also written in shaders/common.glsl, with the reason.
+const HAND_SCALE: f32 = 0.3;
+/// Hands are seen through a longer lens than the city, or the wide view would stretch them.
+const HAND_FOV: f32 = 0.96;
 /// Half-width of each shadow cascade in metres, and how deep the light's view is.
 const CASCADE_RADIUS: [f32; CASCADES] = [90.0, 420.0, 2000.0, 9500.0];
 const SUN_RANGE: f32 = 30_000.0;
@@ -55,7 +67,13 @@ pub struct View {
     /// How the camera turns (radians per second around each axis) and moves (metres per second).
     pub turn: Vec3,
     pub velocity: Vec3,
+    pub hands: Option<Hands>,
+    /// 1 when the eyes are shut.
+    pub closed: f32,
 }
+
+/// What the stages timed in `Stats` are.
+pub const STAGES: [&str; 4] = ["shadows", "city", "occlusion and glow", "ink and air"];
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Stats {
@@ -64,6 +82,10 @@ pub struct Stats {
     pub triangles: usize,
     /// Time the GPU spent on a recent frame, in milliseconds. Zero if it cannot tell.
     pub gpu_ms: f32,
+    /// The same, for each of `STAGES`.
+    pub stages: [f32; STAGES.len()],
+    /// Time spent waiting for the GPU or the screen before this frame could start, in milliseconds.
+    pub wait_ms: f32,
 }
 
 #[repr(C)]
@@ -96,12 +118,18 @@ struct FrameData {
     vertices: u64,
     instances: u64,
     draws: u64,
+    hands: u64,
     sun: [f32; 3],
     has_sun: f32,
     shadow_texel: [f32; CASCADES],
     shadow_proj: [[f32; 16]; CASCADES],
     turn: [f32; 3],
     velocity: [f32; 3],
+    closed: f32,
+    seam_state: [[f32; 2]; SEAMS],
+    seams: [[[f32; 4]; 24]; SEAMS],
+    /// Keeps the size a multiple of eight.
+    pad: f32,
 }
 
 #[repr(C)]
@@ -131,6 +159,7 @@ struct Frame {
     draws: Buffer,
     indirect: Buffer,
     staging: Buffer,
+    hands: Buffer,
     timer: vk::QueryPool,
     timed: bool,
 }
@@ -172,6 +201,8 @@ pub struct Renderer {
     shapes: Vec<ShapeSet>,
     suns: Vec<Option<Vec3>>,
     glass: Vec<&'static [Shape]>,
+    hands: HandModel,
+    hand_indices: Range<u32>,
     pool: RangePool,
     chunks: HashMap<(Style, ChunkId), Loaded>,
     uploads: VecDeque<((Style, ChunkId), Vec<Instance>)>,
@@ -180,7 +211,9 @@ pub struct Renderer {
     wanted: vk::Extent2D,
     stale: bool,
     warned_full: bool,
-    gpu_ms: f32,
+    timing: Stats,
+    /// How long it took to hand over the last frame, which some drivers use for waiting.
+    showing: f32,
     pub stats: Stats,
     gpu: Gpu,
 }
@@ -217,6 +250,11 @@ impl Renderer {
             glass.push(look.glass.map_or(&[][..], |g| g.shapes));
         }
 
+        let hands = HandModel::new();
+        let start = meshes.indices.len() as u32;
+        meshes.indices.extend(&hands.indices);
+        let hand_indices = start..meshes.indices.len() as u32;
+
         // Small and read every frame, but never written again.
         let bytes: &[u8] = bytemuck::cast_slice(&meshes.vertices);
         let mut vertices = gpu.buffer("vertices", bytes.len() as u64, U::STORAGE_BUFFER, MemoryLocation::CpuToGpu)?;
@@ -249,7 +287,7 @@ impl Renderer {
                     .create_fence(&vk::FenceCreateInfo::default().flags(vk::FenceCreateFlags::SIGNALED), None)
                     .map_err(vk_err("fence"))?;
                 let acquired = d.create_semaphore(&Default::default(), None).map_err(vk_err("semaphore"))?;
-                let info = vk::QueryPoolCreateInfo::default().query_type(vk::QueryType::TIMESTAMP).query_count(2);
+                let info = vk::QueryPoolCreateInfo::default().query_type(vk::QueryType::TIMESTAMP).query_count(TICKS);
                 (pool, cmd, done, acquired, d.create_query_pool(&info, None).map_err(vk_err("timer"))?)
             };
             let host = MemoryLocation::CpuToGpu;
@@ -262,6 +300,7 @@ impl Renderer {
                 draws: gpu.buffer("draws", (MAX_DRAWS * size_of::<DrawData>()) as u64, U::STORAGE_BUFFER, host)?,
                 indirect: gpu.buffer("indirect", (MAX_DRAWS * size_of::<Indirect>()) as u64, U::INDIRECT_BUFFER, host)?,
                 staging: gpu.buffer("staging", UPLOAD_BYTES as u64, U::TRANSFER_SRC, host)?,
+                hands: gpu.buffer("hands", (hands.len() * size_of::<HandVertex>()) as u64, U::STORAGE_BUFFER, host)?,
                 timer,
                 timed: false,
             });
@@ -280,6 +319,8 @@ impl Renderer {
             shapes,
             suns,
             glass,
+            hands,
+            hand_indices,
             pool: RangePool::new(MAX_INSTANCES),
             chunks: HashMap::new(),
             uploads: VecDeque::new(),
@@ -287,19 +328,52 @@ impl Renderer {
             wanted,
             stale: true,
             warned_full: false,
-            gpu_ms: 0.0,
+            timing: Stats::default(),
+            showing: 0.0,
             stats: Stats::default(),
             gpu,
         })
     }
 
     pub fn device_name(&self) -> &str {
-        &self.gpu.name
+        &self.gpu.hardware.name
+    }
+
+    pub fn hardware(&self) -> &Hardware {
+        &self.gpu.hardware
+    }
+
+    /// Whether frames wait for the screen. Without that they come as fast as they can, for measuring.
+    pub fn set_paced(&mut self, paced: bool) {
+        if let Some(Output::Window(w)) = &mut self.output {
+            self.stale |= w.paced != paced;
+            w.paced = paced;
+        }
+    }
+
+    /// The size of the picture, and how it reaches the screen.
+    pub fn screen(&self) -> (u32, u32, String) {
+        let Some(output) = &self.output else { return (0, 0, String::new()) };
+        let mode = match output {
+            Output::Window(w) => format!("{:?}", w.mode),
+            Output::Offscreen { .. } => "no window".into(),
+        };
+        (output.extent().width, output.extent().height, mode)
+    }
+
+    /// Graphics memory in use, in MB.
+    pub fn memory(&self) -> u64 {
+        self.gpu.allocator.generate_report().total_allocated_bytes >> 20
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
         self.wanted = vk::Extent2D { width, height };
         self.stale = true;
+    }
+
+    /// True if some of the city had to be left out for lack of room.
+    pub fn is_full(&self) -> bool {
+        self.warned_full
     }
 
     /// True once everything handed over has reached the GPU.
@@ -377,11 +451,14 @@ impl Renderer {
         unsafe {
             let f = &self.frames[slot];
             let (cmd, done, acquired) = (f.cmd, f.done, f.acquired);
+            let waiting = std::time::Instant::now();
             d.wait_for_fences(&[done], true, u64::MAX).map_err(vk_err("waiting for the GPU"))?;
             if f.timed {
-                let mut ticks = [0u64; 2];
+                let mut ticks = [0u64; TICKS as usize];
                 if d.get_query_pool_results(f.timer, 0, &mut ticks, vk::QueryResultFlags::TYPE_64).is_ok() {
-                    self.gpu_ms = ticks[1].wrapping_sub(ticks[0]) as f32 * self.gpu.tick * 1e-6;
+                    let ms = |a: u64, b: u64| b.wrapping_sub(a) as f32 * self.gpu.tick * 1e-6;
+                    self.timing.gpu_ms = ms(ticks[0], ticks[STAGES.len()]);
+                    self.timing.stages = std::array::from_fn(|i| ms(ticks[i], ticks[i + 1]));
                 }
             }
 
@@ -399,6 +476,7 @@ impl Renderer {
                     Err(e) => return Err(format!("getting the next frame: {e}")),
                 }
             }
+            self.timing.wait_ms = waiting.elapsed().as_secs_f32() * 1e3 + self.showing;
             d.reset_fences(&[done]).map_err(vk_err("fence"))?;
 
             let count = self.count;
@@ -417,16 +495,13 @@ impl Renderer {
             let timer = self.frames[slot].timer;
             let timed = self.gpu.tick > 0.0;
             if timed {
-                d.cmd_reset_query_pool(cmd, timer, 0, 2);
+                d.cmd_reset_query_pool(cmd, timer, 0, TICKS);
                 // Starts once the frame before has finished, or its work would be counted here too.
                 d.cmd_write_timestamp2(cmd, vk::PipelineStageFlags2::ALL_COMMANDS, timer, 0);
             }
             self.upload(cmd, slot);
             let draws = self.prepare(view, slot);
-            self.record(cmd, slot, index as usize, view.style, &draws);
-            if timed {
-                d.cmd_write_timestamp2(cmd, vk::PipelineStageFlags2::BOTTOM_OF_PIPE, timer, 1);
-            }
+            self.record(cmd, slot, index as usize, view, &draws);
             self.frames[slot].timed = timed;
             d.end_command_buffer(cmd).map_err(vk_err("commands"))?;
 
@@ -442,6 +517,7 @@ impl Renderer {
                     .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)];
                 let submit = submit.wait_semaphore_infos(&wait).signal_semaphore_infos(&signal);
                 d.queue_submit2(self.gpu.queue, &[submit], done).map_err(vk_err("submitting work"))?;
+                let showing = std::time::Instant::now();
                 let present = w.swap_fn.queue_present(
                     self.gpu.queue,
                     &vk::PresentInfoKHR::default()
@@ -449,6 +525,7 @@ impl Renderer {
                         .swapchains(&[w.swapchain])
                         .image_indices(&[index]),
                 );
+                self.showing = showing.elapsed().as_secs_f32() * 1e3;
                 match present {
                     Ok(suboptimal) => self.stale |= suboptimal,
                     Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => self.stale = true,
@@ -568,7 +645,7 @@ impl Renderer {
         let (shapes, glass) = (&self.shapes[style], self.glass[style]);
         let mut draws: Vec<DrawData> = Vec::new();
         let mut indirect: Vec<Indirect> = Vec::new();
-        let mut stats = Stats { gpu_ms: self.gpu_ms, ..Stats::default() };
+        let mut stats = self.timing;
         let mut pass = |seen: &dyn Fn(&Near) -> bool, wanted: &dyn Fn(usize) -> bool, far: bool| -> DrawRange {
             let start = draws.len() as u32;
             for n in near.iter().filter(|n| seen(n)) {
@@ -643,6 +720,12 @@ impl Renderer {
 
         let projection = Mat4::perspective_infinite_reverse_rh(view.fov_y, aspect, NEAR);
         let f = &mut self.frames[slot];
+        if let Some(hands) = &view.hands {
+            let wide = tan_y / (HAND_FOV * 0.5).tan();
+            let place = |p: Vec3| (right * p.x * wide + up * p.y * wide - forward * p.z) * HAND_SCALE;
+            let out = bytemuck::cast_slice_mut(&mut f.hands.mapped()[..self.hands.len() * size_of::<HandVertex>()]);
+            self.hands.pose(hands, out, place, Mat3::from_cols(right, up, -forward));
+        }
         let data = FrameData {
             view_proj: (projection * Mat4::look_to_rh(Vec3::ZERO, forward, up)).to_cols_array(),
             right: right.into(),
@@ -661,12 +744,17 @@ impl Renderer {
             vertices: self.vertices.as_ref().unwrap().address,
             instances: self.instances.as_ref().unwrap().address,
             draws: f.draws.address,
+            hands: f.hands.address,
             sun: sun.unwrap_or(Vec3::Y).into(),
             has_sun: sun.is_some() as u32 as f32,
             shadow_texel,
             shadow_proj: shadow_proj.map(|m| m.to_cols_array()),
             turn: view.turn.into(),
             velocity: view.velocity.into(),
+            closed: view.closed,
+            seam_state: view.hands.map_or([[0.0; 2]; SEAMS], |h| h.seams),
+            seams: self.hands.seams,
+            pad: 0.0,
         };
         f.data.mapped()[..size_of::<FrameData>()].copy_from_slice(bytemuck::bytes_of(&data));
         let bytes: &[u8] = bytemuck::cast_slice(&draws);
@@ -676,14 +764,14 @@ impl Renderer {
         list
     }
 
-    unsafe fn record(&mut self, cmd: vk::CommandBuffer, slot: usize, index: usize, style: Style, draws: &DrawList) {
+    unsafe fn record(&mut self, cmd: vk::CommandBuffer, slot: usize, index: usize, view: &View, draws: &DrawList) {
         use vk::{AccessFlags2 as A, ImageLayout as L, PipelineStageFlags2 as S};
         const COLOR: vk::ImageAspectFlags = vk::ImageAspectFlags::COLOR;
         const DEPTH: vk::ImageAspectFlags = vk::ImageAspectFlags::DEPTH;
         let d = &self.gpu.device;
         let t = self.targets.as_ref().unwrap();
         let p = &self.pipelines;
-        let look = &p.styles[style as usize];
+        let look = &p.styles[view.style as usize];
         let shadow = self.shadow.as_ref().unwrap();
         let f = &self.frames[slot];
         let graphics = vk::PipelineBindPoint::GRAPHICS;
@@ -721,6 +809,14 @@ impl Renderer {
             );
         };
         d.cmd_bind_descriptor_sets(cmd, graphics, p.layout, 0, &[t.glass_set], &[]);
+        // Called at the end of every stage.
+        let stage = std::cell::Cell::new(0);
+        let tick = || {
+            stage.set(stage.get() + 1);
+            if self.gpu.tick > 0.0 {
+                d.cmd_write_timestamp2(cmd, S::ALL_COMMANDS, f.timer, stage.get());
+            }
+        };
 
         if !draws.shadows.is_empty() {
             barriers(&[barrier(shadow.image.raw, DEPTH, old_depth, to_depth)]);
@@ -743,6 +839,8 @@ impl Renderer {
             }
             barriers(&[barrier(shadow.image.raw, DEPTH, depth_written, read)]);
         }
+
+        tick();
 
         barriers(&[
             barrier(t.color_ms.raw, COLOR, old_color, to_color),
@@ -779,6 +877,13 @@ impl Renderer {
             d.cmd_begin_rendering(cmd, &info);
             d.cmd_set_viewport(cmd, 0, &[viewport(area.extent, true)]);
             d.cmd_set_scissor(cmd, 0, &[area]);
+            if let (true, Some(hand), Some(_)) = (first, look.hand, &view.hands) {
+                // First, because nothing is nearer: whatever they cover is never shaded.
+                push(d, cmd, p, f.data.address, [0.0; 2]);
+                d.cmd_bind_pipeline(cmd, graphics, hand);
+                d.cmd_bind_index_buffer(cmd, self.indices.as_ref().unwrap().raw, 0, vk::IndexType::UINT32);
+                d.cmd_draw_indexed(cmd, self.hand_indices.len() as u32, 1, self.hand_indices.start, 0, 0);
+            }
             scene(pipeline, 0, range);
             d.cmd_end_rendering(cmd);
         };
@@ -807,6 +912,8 @@ impl Renderer {
             barrier(t.normal.raw, COLOR, written, read),
             barrier(t.depth.raw, DEPTH, depth_written, read),
         ]);
+
+        tick();
 
         let pass = |pipeline, set, target: (vk::Image, vk::ImageView, vk::Extent2D), add: bool, param: f32| {
             let from = if add {
@@ -857,6 +964,8 @@ impl Renderer {
             readable(t.bloom[i].raw);
         }
 
+        tick();
+
         match self.output.as_ref().unwrap() {
             Output::Window(w) => {
                 let image = w.images[index];
@@ -895,6 +1004,7 @@ impl Renderer {
                 d.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().memory_barriers(&host));
             }
         }
+        tick();
     }
 }
 
@@ -923,7 +1033,7 @@ impl Drop for Renderer {
                 self.gpu.device.destroy_semaphore(f.acquired, None);
                 self.gpu.device.destroy_query_pool(f.timer, None);
             }
-            for b in [f.data, f.draws, f.indirect, f.staging] {
+            for b in [f.data, f.draws, f.indirect, f.staging, f.hands] {
                 self.gpu.free_buffer(b);
             }
         }

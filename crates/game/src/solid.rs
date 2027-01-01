@@ -1,0 +1,351 @@
+//! What can be touched. The body collides with the very triangles that are drawn, in every style, so
+//! there are no invisible walls and nothing to keep in step by hand.
+
+use cubit_render::{solid_shapes, Corner};
+use cubit_world::city::is_open;
+use cubit_world::measure::{cell_at, cell_origin};
+use cubit_world::{Piece, Style, STADION};
+use glam::{DVec3, IVec3, Mat3, Quat, Vec3};
+use std::collections::HashMap;
+
+/// Pieces are gathered this far around the body, in metres, and again once it has moved half as far.
+const REACH: f32 = 12.0;
+
+/// A shape's triangles in a tree of boxes, all inside -1..1.
+struct Tree {
+    nodes: Vec<Node>,
+    triangles: Vec<[Corner; 3]>,
+    /// The bevel moves corners by up to this much of the box, so searches look that much wider.
+    slack: f32,
+}
+
+struct Node {
+    min: Vec3,
+    max: Vec3,
+    /// A leaf holds `count` triangles from `first`. Otherwise its children are the next node and `first`.
+    first: u32,
+    count: u32,
+}
+
+impl Tree {
+    fn new(mut triangles: Vec<[Corner; 3]>) -> Tree {
+        let slack = if triangles.iter().flatten().any(|c| c.inset != Vec3::ZERO) { 0.23 } else { 0.0 };
+        let mut nodes = Vec::new();
+        let count = triangles.len();
+        if count > 0 {
+            split(&mut nodes, &mut triangles, 0, count);
+        }
+        Tree { nodes, triangles, slack }
+    }
+
+    fn search(&self, min: Vec3, max: Vec3, mut found: impl FnMut(&[Corner; 3])) {
+        let (min, max) = (min - self.slack, max + self.slack);
+        let mut stack = vec![0u32];
+        while let Some(i) = stack.pop() {
+            let Some(n) = self.nodes.get(i as usize) else { continue };
+            if n.min.cmpgt(max).any() || n.max.cmplt(min).any() {
+                continue;
+            }
+            if n.count == 0 {
+                stack.extend([i + 1, n.first]);
+                continue;
+            }
+            self.triangles[n.first as usize..(n.first + n.count) as usize].iter().for_each(&mut found);
+        }
+    }
+}
+
+fn split(nodes: &mut Vec<Node>, triangles: &mut [[Corner; 3]], start: usize, end: usize) {
+    let (mut min, mut max) = (Vec3::MAX, Vec3::MIN);
+    for c in triangles[start..end].iter().flatten() {
+        (min, max) = (min.min(c.pos), max.max(c.pos));
+    }
+    let at = nodes.len();
+    nodes.push(Node { min, max, first: start as u32, count: (end - start) as u32 });
+    if end - start <= 6 {
+        return;
+    }
+    let axis = (0..3).max_by(|&a, &b| (max - min)[a].total_cmp(&(max - min)[b])).unwrap();
+    let middle = |t: &[Corner; 3]| t[0].pos[axis] + t[1].pos[axis] + t[2].pos[axis];
+    let half = (end - start) / 2;
+    triangles[start..end].select_nth_unstable_by(half, |a, b| middle(a).total_cmp(&middle(b)));
+    split(nodes, triangles, start, start + half);
+    nodes[at].first = nodes.len() as u32;
+    nodes[at].count = 0;
+    split(nodes, triangles, start + half, end);
+}
+
+/// An upright capsule: the shape of a body.
+#[derive(Clone, Copy, Debug)]
+pub struct Capsule {
+    /// Its lowest point.
+    pub feet: DVec3,
+    pub height: f32,
+    pub radius: f32,
+}
+
+/// Where a capsule is pressed into something.
+#[derive(Clone, Copy, Debug)]
+pub struct Contact {
+    /// Pointing out of the thing, towards the body.
+    pub normal: Vec3,
+    pub depth: f32,
+}
+
+struct Placed {
+    /// Relative to `Solids::base`.
+    pos: Vec3,
+    extent: Vec3,
+    half: Vec3,
+    rot: Quat,
+    shape: u8,
+}
+
+pub struct Solids {
+    pub style: Style,
+    shapes: Vec<Tree>,
+    /// Pieces by the cell that owns them, relative to its corner. They can reach into other cells.
+    cells: HashMap<(IVec3, u8), Vec<Piece>>,
+    centre: Option<IVec3>,
+    near: Vec<Placed>,
+    base: DVec3,
+    /// How often the body got behind the walls, which it never should.
+    pub leaks: u32,
+}
+
+/// How far into solid cells styles carve their arches and steps, across and down, in metres. Past
+/// this the plan itself pushes back, so that a crack in the walls is never a way out of the city.
+const CARVED: DVec3 = DVec3::new(100.0, 20.0, 100.0);
+
+/// The way back from behind the walls, or `None` where a body may be.
+fn way_back(at: DVec3) -> Option<DVec3> {
+    let cell = cell_at(at);
+    if is_open(cell) {
+        return None;
+    }
+    let mut best: Option<DVec3> = None;
+    for i in 0..27 {
+        let c = cell + IVec3::new(i % 3, i / 3 % 3, i / 9) - 1;
+        if !is_open(c) {
+            continue;
+        }
+        let low = cell_origin(c);
+        let to = at.clamp(low, low + STADION) - at;
+        let over = to - to.clamp(-CARVED, CARVED);
+        if over == DVec3::ZERO {
+            return None;
+        }
+        if best.is_none_or(|b| over.length_squared() < b.length_squared()) {
+            best = Some(over);
+        }
+    }
+    best
+}
+
+/// How far from its own cell a piece of each tier can reach: cells below, above and to the sides.
+/// The tallest are the giants' wings, which belong to the cell at their feet.
+const OVERHANG: [[i32; 3]; 3] = [[5, 2, 3], [2, 2, 1], [1, 1, 1]];
+
+impl Solids {
+    pub fn new(style: Style) -> Solids {
+        let shapes = solid_shapes(style).into_iter().map(Tree::new).collect();
+        Solids { style, shapes, cells: HashMap::new(), centre: None, near: Vec::new(), base: DVec3::INFINITY, leaks: 0 }
+    }
+
+    fn gather(&mut self, at: DVec3) {
+        if (at - self.base).abs().max_element() < REACH as f64 * 0.5 {
+            return;
+        }
+        let cell = cell_at(at);
+        if self.centre != Some(cell) {
+            self.centre = Some(cell);
+            let inside = |(c, tier): &(IVec3, u8)| {
+                let [below, above, side] = OVERHANG[*tier as usize];
+                let d = *c - cell;
+                (-below..=above).contains(&d.y) && d.x.abs() <= side && d.z.abs() <= side
+            };
+            self.cells.retain(|k, _| inside(k));
+            for (tier, [below, above, side]) in OVERHANG.into_iter().enumerate() {
+                for y in -below..=above {
+                    for z in -side..=side {
+                        for x in -side..=side {
+                            let key = (cell + IVec3::new(x, y, z), tier as u8);
+                            self.cells.entry(key).or_insert_with(|| {
+                                let mut pieces = Vec::new();
+                                self.style.build_cell(key.0, key.1, Vec3::ZERO, &mut pieces);
+                                pieces
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        self.base = at;
+        self.near.clear();
+        for ((c, _), pieces) in &self.cells {
+            let origin = (cell_origin(*c) - at).as_vec3();
+            for p in pieces {
+                let pos = origin + p.pos;
+                // A cheap test first: most pieces are nowhere near.
+                if (pos.abs() - p.half.length()).max_element() > REACH {
+                    continue;
+                }
+                let extent = p.extent();
+                if (pos.abs() - extent).max_element() <= REACH {
+                    self.near.push(Placed { pos, extent, half: p.half, rot: p.rot, shape: p.shape.0 });
+                }
+            }
+        }
+    }
+
+    /// The deepest place where the capsule overlaps something.
+    pub fn touch(&mut self, body: &Capsule) -> Option<Contact> {
+        self.touch_where(body, |_| true)
+    }
+
+    /// The same, counting only surfaces that push in certain directions.
+    pub fn touch_where(&mut self, body: &Capsule, counts: impl Fn(Vec3) -> bool) -> Option<Contact> {
+        self.gather(body.feet);
+        if let Some(way) = way_back(body.feet) {
+            self.leaks += 1;
+            let depth = way.length() as f32;
+            return Some(Contact { normal: way.as_vec3() / depth, depth });
+        }
+        let low = (body.feet - self.base).as_vec3() + Vec3::Y * body.radius;
+        let high = low + Vec3::Y * (body.height - 2.0 * body.radius);
+        let middle = (low + high) * 0.5;
+        let size = Vec3::new(body.radius, body.height * 0.5, body.radius);
+        let mut best: Option<Contact> = None;
+        for p in &self.near {
+            if ((p.pos - middle).abs() - p.extent - size).max_element() > 0.0 {
+                continue;
+            }
+            // The body's box, as seen from inside the piece.
+            let turn = Mat3::from_quat(p.rot).transpose();
+            let at = turn * (middle - p.pos);
+            let wide = turn.x_axis.abs() * size.x + turn.y_axis.abs() * size.y + turn.z_axis.abs() * size.z;
+            self.shapes[p.shape as usize].search((at - wide) / p.half, (at + wide) / p.half, |t| {
+                let [a, b, c] = t.map(|k| p.pos + p.rot * k.place(p.half));
+                let (on, of) = nearest(low, high, a, b, c);
+                let apart = of - on;
+                let distance = apart.length();
+                if distance >= body.radius {
+                    return;
+                }
+                let depth = body.radius - distance;
+                if best.is_some_and(|k| k.depth >= depth) {
+                    return;
+                }
+                let normal = if distance > 1e-5 { apart / distance } else { (b - a).cross(c - a).normalize_or(Vec3::Y) };
+                if counts(normal) {
+                    best = Some(Contact { normal, depth });
+                }
+            });
+        }
+        best
+    }
+
+    #[cfg(test)]
+    pub fn counts(&self) -> (usize, usize) {
+        (self.cells.values().map(Vec::len).sum(), self.near.len())
+    }
+}
+
+/// The closest points of a triangle and a line from `p` to `q`, in that order.
+fn nearest(p: Vec3, q: Vec3, a: Vec3, b: Vec3, c: Vec3) -> (Vec3, Vec3) {
+    let normal = (b - a).cross(c - a);
+    let (dp, dq) = ((p - a).dot(normal), (q - a).dot(normal));
+    if dp * dq < 0.0 {
+        // The line crosses the plane. If it does so inside the triangle, they meet.
+        let x = p.lerp(q, dp / (dp - dq));
+        let inside = [(a, b), (b, c), (c, a)].iter().all(|(s, e)| (*e - *s).cross(x - *s).dot(normal) >= 0.0);
+        if inside {
+            return (x, x);
+        }
+    }
+    let ends = [p, q].map(|e| (on_triangle(e, a, b, c), e));
+    let sides = [(a, b), (b, c), (c, a)].map(|(s, e)| between(s, e, p, q));
+    ends.into_iter().chain(sides).min_by(|x, y| x.0.distance_squared(x.1).total_cmp(&y.0.distance_squared(y.1))).unwrap()
+}
+
+/// After Ericson, "Real-Time Collision Detection", 5.1.5.
+fn on_triangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
+    let (ab, ac, ap) = (b - a, c - a, p - a);
+    let (d1, d2) = (ab.dot(ap), ac.dot(ap));
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return a;
+    }
+    let bp = p - b;
+    let (d3, d4) = (ab.dot(bp), ac.dot(bp));
+    if d3 >= 0.0 && d4 <= d3 {
+        return b;
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        return a + ab * (d1 / (d1 - d3));
+    }
+    let cp = p - c;
+    let (d5, d6) = (ab.dot(cp), ac.dot(cp));
+    if d6 >= 0.0 && d5 <= d6 {
+        return c;
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        return a + ac * (d2 / (d2 - d6));
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && d4 - d3 >= 0.0 && d5 - d6 >= 0.0 {
+        return b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6)));
+    }
+    let k = va + vb + vc;
+    if k.abs() < 1e-20 {
+        return a;
+    }
+    a + ab * (vb / k) + ac * (vc / k)
+}
+
+/// The closest points of two lines.
+fn between(a: Vec3, b: Vec3, p: Vec3, q: Vec3) -> (Vec3, Vec3) {
+    let (d1, d2, r) = (b - a, q - p, a - p);
+    let (l1, l2, f) = (d1.length_squared().max(1e-12), d2.length_squared().max(1e-12), d2.dot(r));
+    let (c, k) = (d1.dot(r), d1.dot(d2));
+    let crossing = l1 * l2 - k * k;
+    let mut s = if crossing > 1e-9 * l1 * l2 { ((k * f - c * l2) / crossing).clamp(0.0, 1.0) } else { 0.0 };
+    let mut t = (k * s + f) / l2;
+    if !(0.0..=1.0).contains(&t) {
+        t = t.clamp(0.0, 1.0);
+        s = ((k * t - c) / l1).clamp(0.0, 1.0);
+    }
+    (a + d1 * s, p + d2 * t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nearest_points_agree_with_brute_force() {
+        let mut n = 7u32;
+        let mut random = || {
+            n = n.wrapping_mul(1664525).wrapping_add(1013904223);
+            (n >> 8) as f32 / (1 << 24) as f32 * 2.0 - 1.0
+        };
+        let mut point = || Vec3::new(random(), random(), random());
+        for _ in 0..200 {
+            let [p, q, a, b, c] = std::array::from_fn(|_| point());
+            let (on, of) = nearest(p, q, a, b, c);
+            let found = on.distance(of);
+            let mut best = f32::MAX;
+            for i in 0..=40 {
+                let x = p.lerp(q, i as f32 / 40.0);
+                for j in 0..=40 {
+                    for k in 0..=40 - j {
+                        let y = a + (b - a) * (j as f32 / 40.0) + (c - a) * (k as f32 / 40.0);
+                        best = best.min(x.distance(y));
+                    }
+                }
+            }
+            assert!(found <= best + 1e-4 && best - found < 0.06, "{found} against {best}");
+        }
+    }
+}

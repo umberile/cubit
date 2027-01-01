@@ -223,6 +223,13 @@ fn window(f: &mut Frame, w: &Wall, tier: u8) {
     }
 }
 
+/// Something to stand on inside an open arch. Without it, a slit at the foot of the wall shows the
+/// nothing behind it, and lets people fall out of the city.
+fn sill(f: &mut Frame) {
+    let deep = (RECESS + 10.0) / 2.0;
+    f.block(Rock, [0.0, -H - 3.0, -deep], [LAP, 3.0, deep]);
+}
+
 /// Street level: round arches, black inside.
 fn podium(f: &mut Frame, tier: u8) {
     match tier {
@@ -230,6 +237,7 @@ fn podium(f: &mut Frame, tier: u8) {
             f.put(ROUND, Rock, [0.0, 0.0, -14.0], [LAP, LAP, 14.0]);
             f.block(Rock, [0.0, 0.0, -RECESS - 4.0], [LAP, LAP, 6.0]);
             f.put(ROUND, Ashlar, [0.0, -12.0, -52.0], [66.0, H - 12.0, 8.0]);
+            sill(f);
         }
         1 => {
             f.put_rot(STAIR, Ashlar, [0.0, -H + 6.0, -18.0], [14.0, 6.0, 58.0], INTO_WALL);
@@ -358,6 +366,7 @@ fn lower_wall(f: &mut Frame, w: &Wall, tier: u8) {
                 f.block(Rock, [0.0, 0.0, -14.0], [LAP, LAP, 14.0]);
             }
             f.block(Rock, [0.0, H - 6.0, -4.0], [LAP, 6.0, 16.0]);
+            sill(f);
         }
         1 => {
             f.put_rot(STAIR, Ashlar, [0.0, -40.0, 9.0], [58.0, 46.0, 7.0], if left { ABOUT } else { Quat::IDENTITY });

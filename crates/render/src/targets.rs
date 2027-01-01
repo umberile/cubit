@@ -28,6 +28,7 @@ pub struct StylePipelines {
     pub surface: vk::Pipeline,
     pub glass: Option<vk::Pipeline>,
     pub air: vk::Pipeline,
+    pub hand: Option<vk::Pipeline>,
 }
 
 pub struct Pipelines {
@@ -102,6 +103,10 @@ impl Pipelines {
                         None => None,
                     },
                     air: build(screen, Some(look.air), &[output], Kind::Screen)?,
+                    hand: match look.hand {
+                        Some(shader) => Some(build(spirv!("hand.vert"), Some(shader), &[HDR, NORMAL], Kind::Scene)?),
+                        None => None,
+                    },
                 });
             }
             Ok(Pipelines {
@@ -119,7 +124,7 @@ impl Pipelines {
     }
 
     pub fn destroy(&self, gpu: &Gpu) {
-        let styled = self.styles.iter().flat_map(|s| [Some(s.surface), s.glass, Some(s.air)]).flatten();
+        let styled = self.styles.iter().flat_map(|s| [Some(s.surface), s.glass, Some(s.air), s.hand]).flatten();
         // SAFETY: the caller has waited for the GPU to go idle.
         unsafe {
             for p in styled.chain([self.shadow, self.occlusion, self.bloom_down, self.bloom_up]) {

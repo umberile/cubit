@@ -14,6 +14,17 @@ pub fn vk_err(what: &str) -> impl Fn(vk::Result) -> String + '_ {
     move |e| format!("{what}: {e}")
 }
 
+/// What the picture is drawn with, for people who have to find out why it is slow.
+#[derive(Clone, Debug, Default)]
+pub struct Hardware {
+    pub name: String,
+    pub kind: &'static str,
+    pub driver: String,
+    pub vulkan: String,
+    /// Memory of the graphics card itself, in MB.
+    pub memory: u64,
+}
+
 pub struct Gpu {
     // Declared before the device so that `Drop` below can order things by hand.
     pub allocator: ManuallyDrop<Allocator>,
@@ -21,7 +32,7 @@ pub struct Gpu {
     pub queue: vk::Queue,
     pub family: u32,
     pub physical: vk::PhysicalDevice,
-    pub name: String,
+    pub hardware: Hardware,
     /// Nanoseconds per timestamp tick, or 0 if this queue cannot measure time.
     pub tick: f32,
     pub surface: vk::SurfaceKHR,
@@ -170,7 +181,7 @@ impl Gpu {
                 queue,
                 family,
                 physical,
-                name,
+                hardware: describe(&instance, physical, name),
                 tick,
                 surface,
                 surface_fn,
@@ -320,6 +331,29 @@ impl Drop for Gpu {
             }
             self.instance.destroy_instance(None);
         }
+    }
+}
+
+unsafe fn describe(instance: &ash::Instance, physical: vk::PhysicalDevice, name: String) -> Hardware {
+    let mut driver = vk::PhysicalDeviceDriverProperties::default();
+    let mut props = vk::PhysicalDeviceProperties2::default().push_next(&mut driver);
+    instance.get_physical_device_properties2(physical, &mut props);
+    let (version, device) = (props.properties.api_version, props.properties.device_type);
+    let text = |t: Result<&CStr, _>| t.unwrap_or(c"").to_string_lossy().into_owned();
+    let (maker, info) = (text(driver.driver_name_as_c_str().map_err(|_| ())), text(driver.driver_info_as_c_str().map_err(|_| ())));
+    let heaps = instance.get_physical_device_memory_properties(physical);
+    let own = heaps.memory_heaps_as_slice().iter().filter(|h| h.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL));
+    Hardware {
+        name,
+        kind: match device {
+            vk::PhysicalDeviceType::DISCRETE_GPU => "graphics card",
+            vk::PhysicalDeviceType::INTEGRATED_GPU => "graphics inside the processor",
+            vk::PhysicalDeviceType::VIRTUAL_GPU => "virtual",
+            _ => "software, without a graphics card",
+        },
+        driver: format!("{maker} {info}"),
+        vulkan: format!("{}.{}.{}", vk::api_version_major(version), vk::api_version_minor(version), vk::api_version_patch(version)),
+        memory: own.map(|h| h.size).max().unwrap_or(0) >> 20,
     }
 }
 

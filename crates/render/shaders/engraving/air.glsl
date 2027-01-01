@@ -29,6 +29,7 @@ void main() {
     float away = h.away, around = h.around, ray1 = h.ray, heart = h.glow;
 
     bool sky = depth <= 0.0;
+    bool hand = depth > F.near / HAND_REACH;
     float end = F.height + dir.y * min(dist, 9000.0);
     float powered = powerAt(min(end, F.height * 0.35 + end * 0.65));
     float airLight = mix(mix(0.22, 0.74, smoothstep(-1400.0, -100.0, end)), 0.86 + 0.5 * heart, powered);
@@ -65,7 +66,7 @@ void main() {
         float far = smoothstep(700.0, 1800.0, dist) * (kind == MONUMENT ? 0.5 : 1.0);
         if (far > 0.0 && !gone) light = mix(light, lightAround(at, depth, light), far);
 #endif
-        light *= mix(1.0, occlusionAt(at, depth), 0.85);
+        if (!hand) light *= mix(1.0, occlusionAt(at, depth), 0.85);
         float fade = gone ? 1.0 : exp(-pow(dist / mix(CLEAR.x, CLEAR.y, powered), CLOSES));
         light = mix(airLight, light, fade);
         veil = (1.0 - fade) * powered;
@@ -81,7 +82,7 @@ void main() {
         if (!sky && dir.x < 0.0) glare = max(glare, smoothstep(60.0, 700.0, beyond));
         light += glare;
     }
-    if (!gone) light += beams(dir, dist) * 0.55;
+    if (!gone && !hand) light += beams(dir, dist) * 0.55;
 
     // ---- Contours ----
     Outline o = outlineAt(at, depth, dir, light);
@@ -92,7 +93,7 @@ void main() {
     float halo = smoothstep(1.12, 1.5, hidden / max(depth, 1e-9)) * (1.0 - contour) * exp(-reach / 2500.0);
 
     // Engravers work in few tones: lights are left bare, and darks are closed up.
-    light = clamp(light, 0.0, 1.0);
+    light = clamp(light, 0.0, 1.0) * (1.0 - F.closed);
     light = mix(light, light * light * (3.0 - 2.0 * light), 0.7);
     float dark = 1.0 - light;
     dark *= 1.0 - 0.9 * halo;
@@ -103,13 +104,16 @@ void main() {
     // between two frames can only flicker, so then part of the ink spreads out between the lines.
     vec3 slide = F.velocity - dir * dot(F.velocity, dir);
     float speed = length(cross(F.turn, dir) + slide / dist);
-    float spread = 0.6 * smoothstep(0.4, 1.3, speed);
+    float spread = hand ? 0.0 : 0.6 * smoothstep(0.4, 1.3, speed);
     one = mix(one, dark * (0.86 + 0.16 * dark), spread);
     two = mix(two, sky ? 0.0 : clamp((dark - 0.42) * 1.6, 0.0, 0.84) * smoothstep(-0.2, 0.2, second), spread);
     gapScale = 1.0;
 #endif
     float three = inked(rays, 0.34 * veil * smoothstep(0.03, 0.30, away) * (1.0 + ray1 * 1.4) * (outside ? 0.0 : 1.0));
     float ink = 1.0 - (1.0 - one) * (1.0 - two) * (1.0 - three) * (1.0 - contour);
+
+    // Closing your eyes, the lines swell until no paper is left between them.
+    ink = mix(ink, 1.0, smoothstep(0.7, 1.0, F.closed));
 
     // Paper: a little uneven, darker towards the edges of the sheet.
     float grain = hash21(gl_FragCoord.xy) - 0.5;

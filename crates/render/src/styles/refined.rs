@@ -7,5 +7,10 @@
 use super::{engraving, spirv, Look};
 
 pub fn look() -> Look {
-    Look { surface: spirv!("refined_surface.frag"), air: spirv!("refined_air.frag"), ..engraving::look() }
+    Look {
+        surface: spirv!("refined_surface.frag"),
+        air: spirv!("refined_air.frag"),
+        hand: Some(spirv!("refined_hand.frag")),
+        ..engraving::look()
+    }
 }

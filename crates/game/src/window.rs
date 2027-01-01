@@ -1,12 +1,16 @@
 //! The window, its input, and the loop that keeps the picture moving.
 
+use crate::body::{Stance, Wish};
 use crate::camera::{Camera, Motion, VIEWS};
-use crate::{shot::summary, streamer::Streamer};
+use crate::log::{self, Tally};
+use crate::player::{Event, Player};
+use crate::{shot::summary, streamer::Streamer, tour::Tour};
 use cubit_render::{Renderer, View};
 use cubit_world::{measure::HALF_CITY, Style, STADION};
 use glam::Vec3;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
+use crate::solid::Solids;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -18,6 +22,12 @@ use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 pub const FOV_Y: f32 = 1.13; // 65 degrees
 pub const EXPOSURE: f32 = 1.0;
 
+/// Where that is, for the log.
+fn place(c: &Camera) -> String {
+    let inward = HALF_CITY as f64 - c.position.x / STADION;
+    format!("At {inward:.2},{:.1},{:.1}", c.position.y, c.position.z)
+}
+
 struct App {
     // Dropped in this order: the renderer uses the window.
     renderer: Option<Renderer>,
@@ -27,7 +37,24 @@ struct App {
     next: Option<Streamer>,
     camera: Camera,
     motion: Motion,
+    player: Player,
+    /// Out of the body: the camera goes wherever it likes.
+    flying: bool,
+    /// Space was pressed since the last frame.
+    jump: bool,
     lamp: bool,
+    tour: Option<Tour>,
+    /// Close when the tour is over.
+    measure: bool,
+    size: (u32, u32),
+    logged: bool,
+    tally: Tally,
+    tallied: Instant,
+    /// Long frames written to the log so far.
+    hitches: u32,
+    was_full: bool,
+    was_loading: bool,
+    leaks: u32,
     held: HashSet<KeyCode>,
     captured: bool,
     start: Instant,
@@ -37,7 +64,20 @@ struct App {
     failure: Option<String>,
 }
 
-pub fn open(camera: Camera, style: Style, lamp: bool) -> Result<(), String> {
+/// Everything the command line can choose.
+pub struct Start {
+    pub camera: Camera,
+    pub style: Style,
+    pub lamp: bool,
+    pub flying: bool,
+    pub measure: bool,
+    pub size: (u32, u32),
+    /// Whether there is a `log.txt`.
+    pub logged: bool,
+}
+
+pub fn open(start: Start) -> Result<(), String> {
+    let Start { camera, style, lamp, flying, measure, size, logged } = start;
     let events = EventLoop::new().map_err(|e| format!("Could not start the window system: {e}"))?;
     events.set_control_flow(ControlFlow::Poll);
     let now = Instant::now();
@@ -48,7 +88,20 @@ pub fn open(camera: Camera, style: Style, lamp: bool) -> Result<(), String> {
         next: None,
         camera,
         motion: Motion::default(),
+        player: Player::at(&camera, style),
+        flying,
+        jump: false,
         lamp,
+        tour: None,
+        measure,
+        size,
+        logged,
+        tally: Tally::default(),
+        tallied: now,
+        hitches: 0,
+        was_full: false,
+        was_loading: true,
+        leaks: 0,
         held: HashSet::new(),
         captured: false,
         start: now,
@@ -63,13 +116,20 @@ pub fn open(camera: Camera, style: Style, lamp: bool) -> Result<(), String> {
 
 impl App {
     fn create(&mut self, events: &ActiveEventLoop) -> Result<(), String> {
-        let attributes = Window::default_attributes().with_title("cubit").with_inner_size(LogicalSize::new(1600, 900));
+        let attributes = Window::default_attributes().with_title("cubit").with_inner_size(LogicalSize::new(self.size.0, self.size.1));
         let window = events.create_window(attributes).map_err(|e| format!("Could not open a window: {e}"))?;
         let size = window.inner_size();
         let display = window.display_handle().map_err(|e| e.to_string())?.as_raw();
         let handle = window.window_handle().map_err(|e| e.to_string())?.as_raw();
-        self.renderer = Some(Renderer::for_window(display, handle, size.width, size.height)?);
+        let renderer = Renderer::for_window(display, handle, size.width, size.height)?;
+        log::hardware(renderer.hardware());
+        self.renderer = Some(renderer);
         self.window = Some(window);
+        // Creating all that is not a frame.
+        (self.last, self.tallied) = (Instant::now(), Instant::now());
+        if self.measure {
+            self.start_tour();
+        }
         Ok(())
     }
 
@@ -91,9 +151,49 @@ impl App {
         }
     }
 
+    fn start_tour(&mut self) {
+        self.tour = Some(Tour::start(self.camera, self.flying));
+        self.flying = true;
+        if let Some(r) = &mut self.renderer {
+            r.set_paced(false);
+        }
+    }
+
+    fn end_tour(&mut self) {
+        let Some(tour) = self.tour.take() else { return };
+        (self.camera, self.flying) = (tour.home, tour.was_flying);
+        self.motion.forget();
+        if let Some(r) = &mut self.renderer {
+            r.set_paced(true);
+        }
+        (self.tally, self.tallied) = (Tally::default(), Instant::now());
+    }
+
     fn key(&mut self, code: KeyCode) {
+        if self.tour.is_some() {
+            if code == KeyCode::Escape {
+                log::line("TOUR: stopped by hand.");
+                self.end_tour();
+            }
+            return;
+        }
         match code {
             KeyCode::Escape => self.capture(false),
+            KeyCode::F12 => self.start_tour(),
+            KeyCode::Space => self.jump = true,
+            KeyCode::KeyH => self.player.looking = !self.player.looking,
+            KeyCode::KeyG => {
+                if self.player.mend() {
+                    log::line(&format!("mended. Seams of gold: {}", self.player.wounds.gold()));
+                }
+            }
+            KeyCode::KeyV => {
+                self.flying = !self.flying;
+                if !self.flying {
+                    self.player.move_to(&self.camera);
+                }
+                log::line(if self.flying { "left the body" } else { "back in the body" });
+            }
             KeyCode::KeyF => self.lamp = !self.lamp,
             KeyCode::F11 => {
                 if let Some(w) = &self.window {
@@ -116,6 +216,9 @@ impl App {
                 } else if let Some(i) = views.iter().position(|k| *k == code).filter(|i| *i < VIEWS.len()) {
                     self.camera = Camera { speed: self.camera.speed, ..Camera::at_view(i) };
                     self.motion.forget();
+                    // The first one is a place to stand. The others are in mid-air.
+                    self.flying = i > 0;
+                    self.player.move_to(&self.camera);
                 }
             }
         }
@@ -131,9 +234,11 @@ impl App {
         }
     }
 
-    fn frame(&mut self) -> Result<(), String> {
-        let (Some(renderer), Some(window)) = (&mut self.renderer, &self.window) else { return Ok(()) };
+    /// Returns whether it is time to close.
+    fn frame(&mut self) -> Result<bool, String> {
+        let Some(renderer) = &mut self.renderer else { return Ok(false) };
         let now = Instant::now();
+        let ms = (now - self.last).as_secs_f32() * 1e3;
         // After a pause, continue from where we were instead of leaping.
         let dt = (now - self.last).min(Duration::from_millis(100)).as_secs_f64();
         self.last = now;
@@ -146,7 +251,45 @@ impl App {
             axis(KeyCode::Space, KeyCode::ControlLeft),
             axis(KeyCode::KeyW, KeyCode::KeyS),
         );
-        self.camera.fly(push, self.held.contains(&KeyCode::ShiftLeft), dt);
+        let fast = self.held.contains(&KeyCode::ShiftLeft);
+        let jump = std::mem::take(&mut self.jump);
+        let before = self.camera.position;
+        let mut toured = false;
+        if let Some(tour) = &mut self.tour {
+            let settled = self.streamer.is_settled() && renderer.is_settled() && self.next.is_none();
+            match tour.follow(ms, settled, &renderer.stats) {
+                Some(camera) => self.camera = camera,
+                None => toured = true,
+            }
+        } else if self.flying {
+            self.camera.fly(push, fast, dt);
+        } else {
+            let (sin, cos) = self.camera.yaw.sin_cos();
+            let (ahead, right) = (Vec3::new(-cos, 0.0, sin), Vec3::new(-sin, 0.0, -cos));
+            let walk = (ahead * push.z + right * push.x).clamp_length_max(1.0);
+            let wish = Wish { walk, run: fast, jump, climb: self.held.contains(&KeyCode::Space) };
+            match self.player.step(&wish, dt as f32) {
+                Some(Event::Broke(speed)) => log::line(&format!(
+                    "broke: landed at {speed:.0} m/s, {:.0} m from street level. Open wounds: {}, seams of gold: {}",
+                    self.player.body.feet.y,
+                    self.player.wounds.black(),
+                    self.player.wounds.gold()
+                )),
+                Some(Event::Lost) => log::line("fell out of the city, and woke up at the gate"),
+                None => {}
+            }
+            self.camera.position = self.player.eye();
+            if self.player.solids.leaks > self.leaks {
+                // A hole in the walls. It is worth a line each time, but not one for every frame.
+                if self.leaks == 0 {
+                    log::line(&format!("LEAK: got behind the walls. {}", place(&self.camera)));
+                }
+                self.leaks = self.player.solids.leaks;
+            }
+        }
+        if self.camera.position.distance(before) > 1000.0 * dt + 1.0 && !(self.flying && self.tour.is_none()) {
+            self.motion.forget();
+        }
         self.motion.follow(&self.camera, dt);
         self.streamer.update(self.camera.position, renderer);
         if let Some(next) = &mut self.next {
@@ -154,43 +297,95 @@ impl App {
             if next.is_settled() && renderer.is_settled() {
                 renderer.clear_style(self.streamer.style);
                 self.streamer = self.next.take().unwrap();
+                self.player.solids = Solids::new(self.streamer.style);
+                log::line(&format!("now in {}", self.streamer.style.name()));
             }
         }
+        let time = (now - self.start).as_secs_f32();
+        let closed = if self.flying { 0.0 } else { self.player.closed() };
         renderer.render(&View {
             style: self.streamer.style,
             position: self.camera.position,
             forward: self.camera.forward(),
             fov_y: FOV_Y,
-            time: (now - self.start).as_secs_f32(),
-            exposure: EXPOSURE,
+            time,
+            exposure: EXPOSURE * (1.0 - closed),
             lamp: self.lamp,
             turn: self.motion.turn,
             velocity: self.motion.velocity,
+            hands: (!self.flying).then(|| self.player.hands(time)),
+            closed,
         })?;
+        self.note(now, ms);
+        if toured {
+            self.end_tour();
+            return Ok(self.measure);
+        }
+        let (Some(renderer), Some(window)) = (&mut self.renderer, &self.window) else { return Ok(false) };
 
         self.frames += 1;
         let elapsed = (now - self.titled).as_secs_f64();
-        if elapsed > 0.5 {
+        if let (true, Some(tour)) = (elapsed > 0.5, &self.tour) {
+            window.set_title(&tour.title());
+            (self.titled, self.frames) = (now, 0);
+        } else if elapsed > 0.5 {
+            let doing = match self.player.body.stance {
+                _ if self.flying => format!("flying, {:.0} m/s", self.camera.speed),
+                Stance::Ground => "on foot".into(),
+                Stance::Air => "in the air".into(),
+                Stance::Climbing => "climbing".into(),
+            };
+            let log = if self.logged { "" } else { " | no log.txt: this folder is read-only" };
             let p = self.camera.position;
             let loading = match &self.next {
                 Some(next) => format!(" (loading {})", next.style.name()),
                 None => String::new(),
             };
             window.set_title(&format!(
-                "cubit | {}{loading} | {:.0} fps, GPU {:.1} ms | {:.2} stadia from the gate, {:.0} m {} the street | {:.0} m/s | {}",
+                "cubit | {}{loading} | {:.0} fps, GPU {:.1} ms | {:.2} stadia from the gate, {:.0} m {} the street | {doing} | {}{log}",
                 self.streamer.style.name(),
                 self.frames as f64 / elapsed,
                 renderer.stats.gpu_ms,
                 HALF_CITY as f64 - p.x / STADION,
                 p.y.abs(),
                 if p.y < 0.0 { "below" } else { "above" },
-                self.camera.speed,
                 summary(renderer),
             ));
             self.titled = now;
             self.frames = 0;
         }
-        Ok(())
+        Ok(false)
+    }
+
+    /// Keeps the log.
+    fn note(&mut self, now: Instant, ms: f32) {
+        const EVERY: Duration = Duration::from_secs(10);
+        const MOST_HITCHES: u32 = 100;
+        let Some(renderer) = &self.renderer else { return };
+        let loading = !self.streamer.is_settled() || !renderer.is_settled();
+        if self.was_loading && !loading {
+            let (w, h, mode) = renderer.screen();
+            log::line(&format!("everything around is loaded. {w}x{h}, {mode}, {} MB of graphics memory", renderer.memory()));
+        }
+        self.was_loading = loading;
+        if renderer.is_full() && !self.was_full {
+            self.was_full = true;
+            log::line("FULL: some of the city does not fit and is missing");
+        }
+        if self.tour.is_some() {
+            return;
+        }
+        if self.tally.is_hitch(ms) && self.hitches < MOST_HITCHES {
+            self.hitches += 1;
+            let why = if loading { "while loading" } else { "with nothing to load" };
+            log::line(&format!("hitch: {ms:.0} ms, {why}. {}", place(&self.camera)));
+        }
+        self.tally.add(ms, &renderer.stats);
+        if now - self.tallied > EVERY {
+            let how = if self.flying { "flying" } else { "on foot" };
+            log::line(&format!("{} | {}, {how}. {}", self.tally.describe(), self.streamer.style.name(), place(&self.camera)));
+            (self.tally, self.tallied) = (Tally::default(), now);
+        }
     }
 
     fn check(&mut self, events: &ActiveEventLoop, result: Result<(), String>) {
@@ -235,14 +430,17 @@ impl ApplicationHandler for App {
             }
             WindowEvent::RedrawRequested => {
                 let drawn = self.frame();
-                self.check(events, drawn);
+                if let Ok(true) = drawn {
+                    events.exit();
+                }
+                self.check(events, drawn.map(|_| ()));
             }
             _ => {}
         }
     }
 
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
-        if let (true, DeviceEvent::MouseMotion { delta: (x, y) }) = (self.captured, event) {
+        if let (true, DeviceEvent::MouseMotion { delta: (x, y) }) = (self.captured && self.tour.is_none(), event) {
             self.camera.turn(x, y);
         }
     }

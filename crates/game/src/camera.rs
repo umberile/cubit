@@ -1,10 +1,9 @@
-//! A free camera. Walking, falling and touching things come with the player (roadmap M2).
+//! Where you look from, and how it flies when it is not in a body.
 
+use crate::body::EYE;
 use cubit_world::{measure::HALF_CITY, STADION};
 use glam::{DVec3, Vec3};
 
-/// Eye height of an ordinary person, which is what you are.
-pub const EYE: f64 = 1.68;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Camera {

@@ -1,7 +1,7 @@
 //! Pictures without a window: for checking changes, and for machines with no screen.
 
 use crate::{camera::Camera, streamer::Streamer, window::EXPOSURE, window::FOV_Y};
-use cubit_render::{Renderer, View};
+use cubit_render::{Hands, Renderer, View};
 use cubit_world::Style;
 use std::{fs::File, io::BufWriter, time::Duration};
 
@@ -13,6 +13,7 @@ pub fn take(
     style: Style,
     lamp: bool,
     turning: f32,
+    hands: Option<Hands>,
 ) -> Result<(), String> {
     let mut renderer = Renderer::offscreen(width, height)?;
     let mut streamer = Streamer::new(style);
@@ -27,6 +28,8 @@ pub fn take(
         lamp,
         turn: glam::Vec3::Y * turning,
         velocity: glam::Vec3::ZERO,
+        hands: None,
+        closed: 0.0,
     };
     loop {
         streamer.update(camera.position, &mut renderer);
@@ -39,7 +42,7 @@ pub fn take(
             renderer.render(&away)?;
         }
     }
-    renderer.render(&View { position: camera.position, forward: camera.forward(), fov_y: FOV_Y, ..away })?;
+    renderer.render(&View { position: camera.position, forward: camera.forward(), fov_y: FOV_Y, hands, ..away })?;
     let pixels = renderer.capture().expect("offscreen renderers can be captured");
 
     let fail = |e: &dyn std::fmt::Display| format!("Could not write {path}: {e}");

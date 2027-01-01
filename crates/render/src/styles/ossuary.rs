@@ -17,6 +17,7 @@ pub fn look() -> Look {
         air: spirv!("ossuary_air.frag"),
         glass: None,
         // Nearly along the nave, or the side walls would keep all of it out.
+        hand: None,
         sun: Some(Vec3::new(-0.74, 0.67, 0.045)),
         shapes,
     }

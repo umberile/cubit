@@ -5,6 +5,7 @@
 
 use super::{spirv, Look};
 use crate::meshes::{Meshes, ShapeSet};
+use crate::sculpt::{join, limb, skin, smooth};
 use cubit_world::Shape;
 use glam::{Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
@@ -29,6 +30,7 @@ pub fn look() -> Look {
         air: spirv!("engraving_air.frag"),
         glass: None,
         // High and far down the nave, a little to the south: light rakes along the northern wall.
+        hand: None,
         sun: Some(Vec3::new(-0.46, 0.82, 0.17)),
         shapes,
     }
@@ -133,101 +135,10 @@ fn feather(m: &mut Meshes, cuts: usize, half: Vec3, bend: f32, at: impl Fn(f32, 
     }
 }
 
-fn smooth(a: f32, b: f32, x: f32) -> f32 {
-    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
 // ---------------------------------------------------------------------------------------------
 // Sculpture. Bodies and cloth are described as distance fields, in units of one head, with the feet
 // at y = 0 and the crown at y = 8, and then skinned with triangles. That way sleeves grow out of
 // shoulders and folds run into each other, as they do in carved stone.
-
-/// Skins `field`, which is negative inside and at least zero beyond `wide` from the middle. `size`
-/// is half the box that becomes -1..1, standing on y = 0. `cuts` is the number of cells along each
-/// axis.
-fn sculpt(m: &mut Meshes, size: Vec3, wide: f32, cuts: [usize; 3], field: impl Fn(Vec3) -> f32) {
-    let [nx, ny, nz] = cuts.map(|n| n + 1);
-    let corner = |i: usize, j: usize, k: usize| {
-        let t = Vec3::new(i as f32 / cuts[0] as f32, j as f32 / cuts[1] as f32, k as f32 / cuts[2] as f32);
-        // Cells are three times taller at the feet than at the head, where the detail is.
-        Vec3::new(wide, size.y, size.z) * Vec3::new(t.x * 2.0 - 1.0, t.y * (3.0 - t.y), t.z * 2.0 - 1.0)
-    };
-    let index = |i: usize, j: usize, k: usize| (j * nz + k) * nx + i;
-    let mut values = vec![1.0; nx * ny * nz];
-    // The outermost layer stays empty, which closes the skin.
-    for j in 1..ny - 1 {
-        for k in 1..nz - 1 {
-            for i in 1..nx - 1 {
-                values[index(i, j, k)] = field(corner(i, j, k));
-            }
-        }
-    }
-    let normal = |p: Vec3| {
-        const E: f32 = 0.02;
-        let d = |e: Vec3| field(p + e) - field(p - e);
-        Vec3::new(d(Vec3::X * E), d(Vec3::Y * E), d(Vec3::Z * E)).normalize_or(Vec3::Y)
-    };
-    // One vertex in every cell the surface passes through, in the middle of where it crosses the
-    // cell's edges.
-    let mut vertex = vec![u32::MAX; nx * ny * nz];
-    for j in 0..ny - 1 {
-        for k in 0..nz - 1 {
-            for i in 0..nx - 1 {
-                let at = |c: usize| (i + (c & 1), j + (c >> 1 & 1), k + (c >> 2));
-                let (mut sum, mut count) = (Vec3::ZERO, 0.0);
-                for c in 0..8 {
-                    for bit in [1, 2, 4] {
-                        if c & bit != 0 {
-                            continue;
-                        }
-                        let ((i0, j0, k0), (i1, j1, k1)) = (at(c), at(c | bit));
-                        let (a, b) = (values[index(i0, j0, k0)], values[index(i1, j1, k1)]);
-                        if (a < 0.0) != (b < 0.0) {
-                            sum += corner(i0, j0, k0).lerp(corner(i1, j1, k1), a / (a - b));
-                            count += 1.0;
-                        }
-                    }
-                }
-                if count > 0.0 {
-                    let p = sum / count;
-                    vertex[index(i, j, k)] = m.vertex(p / size - Vec3::Y, Vec3::ZERO, normal(p) * size);
-                }
-            }
-        }
-    }
-    // One quad around every edge of the grid that the surface crosses.
-    for j in 1..ny - 1 {
-        for k in 1..nz - 1 {
-            for i in 1..nx - 1 {
-                let here = values[index(i, j, k)] < 0.0;
-                let v = |dx: usize, dy: usize, dz: usize| vertex[index(i - dx, j - dy, k - dz)];
-                if here != (values[index(i + 1, j, k)] < 0.0) {
-                    m.quad(v(0, 0, 0), v(0, 1, 0), v(0, 1, 1), v(0, 0, 1));
-                }
-                if here != (values[index(i, j + 1, k)] < 0.0) {
-                    m.quad(v(0, 0, 0), v(1, 0, 0), v(1, 0, 1), v(0, 0, 1));
-                }
-                if here != (values[index(i, j, k + 1)] < 0.0) {
-                    m.quad(v(0, 0, 0), v(1, 0, 0), v(1, 1, 0), v(0, 1, 0));
-                }
-            }
-        }
-    }
-}
-
-/// The union of two bodies, with the seam filled over a width `k`.
-fn join(a: f32, b: f32, k: f32) -> f32 {
-    let h = (k - (a - b).abs()).max(0.0) / k;
-    a.min(b) - h * h * k * 0.25
-}
-
-/// A limb: a round bar from `a` to `b` whose radius goes from `ra` to `rb`.
-fn limb(p: Vec3, a: Vec3, b: Vec3, ra: f32, rb: f32) -> f32 {
-    let d = b - a;
-    let t = ((p - a).dot(d) / d.length_squared()).clamp(0.0, 1.0);
-    p.distance(a + d * t) - (ra + (rb - ra) * t)
-}
 
 fn ellipsoid(p: Vec3, centre: Vec3, radii: Vec3) -> f32 {
     let q = (p - centre) / radii;
@@ -237,6 +148,20 @@ fn ellipsoid(p: Vec3, centre: Vec3, radii: Vec3) -> f32 {
 
 fn slab(p: Vec3, centre: Vec3, half: Vec3) -> f32 {
     ((p - centre).abs() - half).max_element()
+}
+
+/// Skins `field`, which is negative inside and at least zero beyond `wide` from the middle. `size`
+/// is half the box that becomes -1..1, standing on y = 0. `cuts` is the number of cells along each
+/// axis.
+fn sculpt(m: &mut Meshes, size: Vec3, wide: f32, cuts: [usize; 3], field: impl Fn(Vec3) -> f32) {
+    let corner = |i: usize, j: usize, k: usize| {
+        let t = Vec3::new(i as f32 / cuts[0] as f32, j as f32 / cuts[1] as f32, k as f32 / cuts[2] as f32);
+        // Cells are three times taller at the feet than at the head, where the detail is.
+        Vec3::new(wide, size.y, size.z) * Vec3::new(t.x * 2.0 - 1.0, t.y * (3.0 - t.y), t.z * 2.0 - 1.0)
+    };
+    let m = std::cell::RefCell::new(m);
+    let mut vertex = |p: Vec3, n: Vec3| m.borrow_mut().vertex(p / size - Vec3::Y, Vec3::ZERO, n * size);
+    skin(cuts, corner, field, 0.02, &mut vertex, |[a, b, c, d]| m.borrow_mut().quad(a, b, c, d));
 }
 
 /// How flat bodies are: depth over width.

@@ -6,7 +6,9 @@ It runs on its own engine, written in Rust and Vulkan for this game alone.
 
 ![Six styles seen from the same places](docs/images/styles.jpg)
 
-**Status: very early.** There is a window, a free camera, and one slice of the city. The game will look like an antique engraving: ink on parchment, with gold and crimson where they mean something. That is style 6, and it starts there. The five other styles it was chosen from are on keys 1 to 5. There is no gameplay yet.
+**Status: very early.** You can walk, climb and fall through one slice of the city, and look at your hands. The game will look like an antique engraving: ink on parchment, with gold and crimson where they mean something. That is style 6, and it starts there. The five other styles it was chosen from are on keys 1 to 5. There is nothing to do there yet.
+
+![Two engraved hands held up in the street of the city. One wound is half black ink and half gold](docs/images/hands.jpg)
 
 - [Design](docs/DESIGN.md): what the game is, and why the engine is built the way it is
 - [Styles](docs/STYLES.md): how a style is put together
@@ -31,20 +33,31 @@ The first build takes a few minutes.
 | | |
 |---|---|
 | Click / Esc | Take / release the mouse |
-| W A S D | Move |
-| Space / Ctrl | Up / down |
-| Shift | Ten times faster |
-| Mouse wheel | Change speed |
+| W A S D | Walk |
+| Shift | Run, or climb faster |
+| Space | Jump. Hold it against a wall to climb |
+| H | Look at your hands |
+| G | Be mended: a black scar turns to gold. It stands in for an angel until there are angels |
 | F | Lamp |
+| V | Leave your body and fly, or come back to it. In flight, Space and Ctrl go up and down, Shift is ten times faster and the mouse wheel changes the speed |
 | 1 to 6 | Style: Basilica, Monolith, Engraving, Lattice, Ossuary, Refined Engraving |
-| F1 to F5 | Jump to a view: arrival, gate, nave, below, outside |
+| F1 to F5 | Jump to a view: arrival, gate, nave, below, outside. All but the first are in mid-air, so you fly there |
 | F11 | Full screen |
+| F12 | Measure how fast it runs, for about a minute |
+
+A fall of more than about seven meters breaks you. You wake up where you landed, with one more black scar. Hands are drawn only in style 6.
 
 The style, frame rate, GPU time and position are in the title bar. A new style takes a moment to load, and the old one stays until it is ready.
 
-`cubit --shot picture.png --style lattice --view below` draws a single picture without opening a window. `cubit --help` lists the rest.
+## Telling us how it runs
+
+The program writes `log.txt` next to itself: your graphics card and processor, the frame rate, how long each part of a picture takes, and anything that goes wrong. To get comparable numbers, press F12 and wait until it gives the controls back. Then close the game and send the file.
+
+It holds no names, no folders and nothing else about your computer. It is plain text, so you can check. The log of the time before is kept as `log-previous.txt`.
 
 ## Working on it
+
+`cubit --shot picture.png --style lattice --view below` draws a single picture without opening a window. `cubit --help` lists the rest.
 
 ```
 cargo test --release

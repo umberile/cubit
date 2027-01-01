@@ -18,6 +18,9 @@ pub struct Window {
     pub views: Vec<vk::ImageView>,
     /// One per swapchain image: presentation may still be waiting on it when the next frame starts.
     pub finished: Vec<vk::Semaphore>,
+    /// Wait for the screen, which is calm and tears nothing. Otherwise draw as fast as possible.
+    pub paced: bool,
+    pub mode: vk::PresentModeKHR,
 }
 
 impl Window {
@@ -42,6 +45,8 @@ impl Window {
             images: vec![],
             views: vec![],
             finished: vec![],
+            paced: true,
+            mode: vk::PresentModeKHR::FIFO,
         })
     }
 
@@ -70,6 +75,13 @@ impl Window {
             if caps.max_image_count > 0 {
                 count = count.min(caps.max_image_count);
             }
+            // Only the paced mode is sure to exist.
+            let modes = gpu.surface_fn.get_physical_device_surface_present_modes(gpu.physical, gpu.surface);
+            let modes = modes.unwrap_or_default();
+            self.mode = [vk::PresentModeKHR::IMMEDIATE, vk::PresentModeKHR::MAILBOX]
+                .into_iter()
+                .find(|m| !self.paced && modes.contains(m))
+                .unwrap_or(vk::PresentModeKHR::FIFO);
             let info = vk::SwapchainCreateInfoKHR::default()
                 .surface(gpu.surface)
                 .min_image_count(count)
@@ -80,7 +92,7 @@ impl Window {
                 .image_usage(vk::ImageUsageFlags::COLOR_ATTACHMENT)
                 .pre_transform(caps.current_transform)
                 .composite_alpha(vk::CompositeAlphaFlagsKHR::OPAQUE)
-                .present_mode(vk::PresentModeKHR::FIFO)
+                .present_mode(self.mode)
                 .clipped(true)
                 .old_swapchain(self.swapchain);
             let next = self.swap_fn.create_swapchain(&info, None).map_err(vk_err("swapchain"))?;

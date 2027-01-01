@@ -26,6 +26,8 @@ pub struct Look {
     pub air: &'static [u8],
     /// Draws some shapes after everything else, with the finished opaque picture to look through.
     pub glass: Option<Glass>,
+    /// Shades the player's hands. Only the style the game is made in has any.
+    pub hand: Option<&'static [u8]>,
     /// Direction towards a distant light that casts shadows. Need not be normalised.
     pub sun: Option<Vec3>,
     /// Fills the style's own shape slots, from `Shape::OWN`.

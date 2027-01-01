@@ -26,8 +26,10 @@ One scene and six 3D styles you can switch between while standing in it: Basilic
 
 ## M2: A body
 
-- Walking, falling, climbing and colliding, at any distance from the origin
-- Hands you can see, drawn in the same ink, with one scar that can turn to gold
+- ~~Walking, falling, climbing and colliding, at any distance from the origin~~ Done
+- ~~Hands you can see, drawn in the same ink, with one scar that can turn to gold~~ Done
+- ~~A log with measurements that players can send~~ Done
+- Measured on real graphics cards, and made fast enough on the slowest one we support
 - The lamp casts shadows
 - First sound: breath, footsteps, the chord
 - Settings: exposure, field of view, mouse, resolution
