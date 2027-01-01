@@ -6,7 +6,9 @@ It runs on its own engine, written in Rust and Vulkan for this game alone.
 
 ![Six styles seen from the same places](docs/images/styles.jpg)
 
-**Status: very early.** You can walk, climb and fall through one slice of the city, look at your hands, and hear yourself breathe. The game will look like an antique engraving: ink on parchment, with gold and crimson where they mean something. That is style 6, and it starts there. The five other styles it was chosen from are on keys 1 to 5. There is nothing to do there yet.
+**Status: very early.** You can go anywhere in the city, by foot, by falling, or asleep in an iron cage. You can break statues, let down drawbridges and wall up gatehouses, and find all of it as you left it when you come back. The game will look like an antique engraving: ink on parchment, with gold and crimson where they mean something. That is style 6, and it starts there. The five other styles it was chosen from are on keys 1 to 5. There is no reason to do any of it yet.
+
+![The same drawbridge twice: drawn up at the edge of the street, and let down, with a walled-up gatehouse behind it](docs/images/changes.jpg)
 
 ![Two engraved hands held up in the street of the city. One wound is half black ink and half gold](docs/images/hands.jpg)
 
@@ -40,18 +42,29 @@ The first build takes a few minutes.
 | H | Look at your hands |
 | G | Be mended: a black scar turns to gold. It stands in for an angel until there are angels |
 | F | Lamp |
+| E | At an iron cage: choose where to go, and sleep on the way. There is one near every gate |
+| Hold the right mouse button | Aim. If what you aim at can be changed, it says how: B breaks, C walls up, R lets down, T rebuilds |
 | M | Sound on / off. It is also silent while another window is in front |
 | V | Leave your body and fly, or come back to it. In flight, Space and Ctrl go up and down, Shift is ten times faster and the mouse wheel changes the speed |
 | 1 to 6 | Style: Basilica, Monolith, Engraving, Lattice, Ossuary, Refined Engraving |
 | F1 to F5 | Jump to a view: arrival, gate, nave, below, outside. All but the first are in mid-air, so you fly there |
 | F11 | Full screen |
-| F12 | Measure how fast it runs, for about a minute |
+| F10 | Leave out what is hidden behind walls. The picture stays the same. It is off until we know that it makes things faster |
+| F12 | Measure how fast it runs, for about two minutes |
 
 A fall of more than about seven meters breaks you. You wake up where you landed, with one more black scar. Hands are drawn only in style 6.
+
+If you fall out of the city, you wake at the last cage you used.
 
 In the menu, use the mouse, or the arrow keys and Enter. Your choices are kept in `settings.txt` next to the program. Delete it to start over. If the game runs slowly, lower the resolution first.
 
 The style, frame rate, GPU time and position are in the title bar. A new style takes a moment to load, and the old one stays until it is ready.
+
+## Your save
+
+What you changed, where you stand and your wounds are kept in `city.txt` next to the program, on their own. When you get a new version, copy `city.txt` and `settings.txt` into its folder and go on.
+
+*Begin again* in the menu puts the city back as it was made. The old save is kept as `city-copy-1.txt`, and the same happens to a save that was damaged or that comes from an older city. The program never deletes those copies. To return to one, close the game and rename it to `city.txt`.
 
 ## Telling us how it runs
 
@@ -61,7 +74,7 @@ It holds no names, no folders and nothing else about your computer. It is plain 
 
 ## Working on it
 
-`cubit --shot picture.png --style lattice --view below` draws a single picture without opening a window. `cubit --sound walk.wav` writes down what a walk into the dark sounds like. `cubit --help` lists the rest.
+`cubit --shot picture.png --style lattice --view below` draws a single picture without opening a window. `cubit --sound walk.wav` writes down what a walk into the dark sounds like. `cubit --to 1,40,12,308` starts in front of a cage somewhere else. `cubit --help` lists the rest.
 
 ```
 cargo test --release
@@ -69,7 +82,7 @@ cargo test --release
 
 It also builds and runs on Linux, without sound, which is used for testing. Set `CUBIT_VALIDATE=1` to turn on Vulkan's validation layer if it is installed.
 
-The city is generated, and it has to be identical for everyone. One test fingerprints it. If you change the generator on purpose, update the number in `crates/world/tests/city.rs`.
+The city is generated, and it has to be identical for everyone. Tests fingerprint it, and say what to do if you changed the generator on purpose.
 
 ## License
 

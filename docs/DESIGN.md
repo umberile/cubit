@@ -51,6 +51,16 @@ There is **one city**, the same for every player, generated from a fixed seed. L
 
 *The case against:* 58,032 halls come from one pattern with a handful of variations. The plan gives rhythm and not meaning. Hand-built places, and the state of each district (M4), have to bring that.
 
+### Getting about · Decided, first version built
+
+The city is too large to cross on foot: at a run, from a gate to the centre takes a day and a half. In every hall, on every storey and in every foundation, iron cages hang from their gallows, a few kilometres apart. There are 15 million of them. You step up to one, choose where to go on a printed sheet, and fall asleep.
+
+- **You sleep as long as the way is far**, from two seconds to about twelve, and until everything there is loaded. You wake facing the light.
+- **The last cage you used is home.** Whoever falls out of the city wakes up there.
+- Only places that exist can be chosen. The sheet says in plain words where that is, and how far.
+
+*The case against:* going anywhere at once makes a vast place small. From M4 on, a cage should need power, and someone should notice that it moved.
+
 ### Three layers · Proposed
 
 - **The Upper City.** White stone, gold and stillness. There is no sun and no night: light comes from the centre of the city, so the way inward is always brighter and the way out is always darker. That makes the light itself a compass.
@@ -280,9 +290,22 @@ A 32-bit float can only place things to within about 12 cm at the edge of the ci
 
 Worker threads generate the nearest missing chunks first. Uploads to the GPU are capped per frame, so arriving at a new place cannot cause a hitch. New detail grows out of the surface it belongs to, and so does not pop in.
 
-### Edits and saves · Proposed
+### Hiding what cannot be seen
 
-A save is a list of differences from the generated city: piece *n* of cell *c* removed, sealed, moved or replaced, plus the state of every district that has been touched. Saves stay small, but **any change to the generator can invalidate them**. Before the first public build the generator gets a version number, and old versions are kept.
+Most of the city in view stands behind a wall. Just before the city is drawn, its large blocks are drawn as depth only and made into a pyramid of depths. A compute shader then leaves out every piece that is wholly behind them, outside the view, or shrunk away (`cull.rs`). It looks at nothing but the picture being drawn and keeps the order of drawing, so the result is the same to the last bit, and tests check that.
+
+On arrival it leaves 1.5 of 4.6 million triangles, and adds 0.2 million for the walls. Whether that saves time depends on the card, so it is off (F10) until the two rounds of the measuring tour in a player's log say so.
+
+What falls into the lamp's map and the two nearest shadow maps is chosen piece by piece too, on the processor, and always. For the lamp that leaves 0.09 of 0.77 million triangles. It costs a copy of every loaded piece in main memory, 40 bytes each.
+
+### Changes and saves · Decided, built
+
+- **Parts.** Some things in the city can be changed: statues, drawbridges and gatehouses so far. Each is a named part of its cell, and a change belongs to that name and not to the *n*-th piece. Shapes can be drawn anew without breaking a save.
+- **The generator takes the changes as an input.** The same style, place and changes give the same pieces. Everything a changed part does uses random numbers of its own, so nothing beside it moves.
+- **At once.** A change is checked against your body and then applied in the same frame, for your feet and for the picture. It is refused if you stand on the thing, hold on to it or are in its way.
+- **The save** is `city.txt`, plain text with one line for each change. A line that cannot be read costs only itself. Later the state of every district that was touched goes there too.
+- **Nothing is ever lost.** A file that cannot be read, or is from a newer version, is never written over. A file is copied before it is replaced by one that holds less. Writing goes to a second file, which then takes the place of the first.
+- **The generator has a version**, `GENERATOR` in `edits.rs`. Tests fingerprint the city. When parts move or disappear the version goes up, and a save from before keeps every change whose part still exists.
 
 ### Light
 
@@ -315,7 +338,7 @@ crates/game     window, input, the player's body and hands, the log, and later a
 | **Vast but boring.** The usual failure of procedural worlds. | One foundation done well before a second. Landmarks by hand. Scale is a mood and needs events inside it. |
 | **Custom engine swallows the game.** | Every milestone ends in something playable. No engine feature without a use in the current milestone. |
 | **Blinding white hurts to look at.** | Exposure is a setting from the start. Kept districts get visual rest. Test with real people. |
-| **Performance on the slowest card we support.** An RTX 4060 laptop draws 74 to 196 frames a second at 1920x1009. A GTX 1660 is expected to reach about half of that. Shadows are the largest part, at more than 40%. | Shadow maps are now kept until you move or turn away from them, and at most one is drawn again per frame. To be measured again. Players can send a log with measurements from a fixed tour (F12). Culling hidden geometry on the GPU is the planned remedy. |
+| **Performance on the slowest card we support.** An RTX 4060 laptop draws 74 to 196 frames a second at 1920x1009. A GTX 1660 is expected to reach about half of that. Shadows are the largest part, at more than 40%. | Shadow maps are now kept until you move or turn away from them, and at most one is drawn again per frame. To be measured again. Players can send a log with measurements from a fixed tour (F12). Hiding what is behind walls is built and waits for the same measurement. |
 | **Losing abilities feels like punishment.** | Every step must be tempting. Prototype likeness early, with only three steps. |
 | **Religious source material.** | Take it seriously. The city is sincere, never a joke about faith. |
 

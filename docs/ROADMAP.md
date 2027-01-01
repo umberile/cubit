@@ -36,13 +36,14 @@ One scene and six 3D styles you can switch between while standing in it: Basilic
 
 **Done when** walking from the street down into the dark is frightening without any enemies.
 
-## M3: The whole city
+## M3: The whole city · done
 
-- A plan of the entire cube, from large to small. Any point inside can be visited
-- All twelve gates and the outlines of the twelve foundations
-- Hiding what cannot be seen, on the GPU
-- Modular edits: break, seal, reroute, rebuild. Saving and loading them
-- A versioned generator
+- [x] A plan of the entire cube, from large to small. Any point inside can be visited
+- [x] All twelve gates and the outlines of the twelve foundations
+- [x] Travel by cage between any two halls
+- [x] Hiding what cannot be seen, on the GPU. It is switched off until a log from a real graphics card shows that it helps
+- [x] Modular edits: break, seal, reroute, rebuild. Saving and loading them
+- [x] A versioned generator
 
 **Done when** you can travel from a gate to anywhere, change something, quit, and find it changed.
 
@@ -52,6 +53,7 @@ One scene and six 3D styles you can switch between while standing in it: Basilic
 - Light, material and sound all follow a district's state
 - You add disorder just by being there
 - Far districts simulated in groups
+- Sounds for the cage, and for what you change
 
 **Done when** you can kill a district by living in it, and see it happen.
 

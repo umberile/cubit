@@ -42,6 +42,16 @@ which a style may also replace for itself. Slots from `Shape::OWN` to 15 are you
 in `Look::shapes` with `ShapeSet::define`. Meshes stay within -1..1, wind counter-clockwise seen from
 outside, and can carry smooth or flat normals. `define_far` gives a cheaper one for the distance.
 
+Large walls should be `Shape::BLOCK`. Only those hide what is behind them when hiding is on, so a block
+must never have holes cut into it by its shader. Everything see-through is glass.
+
+What can be changed is marked with `Frame::part`, and `build_cell` gets the changes. So far only the
+engraved styles have such parts (`styles/engraving/works.rs`). The others keep changes but do not show them.
+
+Every style has the cages people travel with: call `cage::build` with a `Kit` that names your iron,
+timber and stone. Its place must stay free, and `stops::stop_in` says where that is. If your ground is
+higher or lower than usual there, say so in `Stop::rise`; a test checks it.
+
 Tiers: 0 is visible for 12 km, 1 for 2.6 km, 2 for 650 m. Each adds to the one before.
 
 Rules: no `sin`, `cos`, `powf` or other trigonometry in the world crate (`+ - * / sqrt` only), or
