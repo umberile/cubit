@@ -851,26 +851,35 @@ mod tests {
         let mut c = Changes::open(Some(&f));
         let camera = Camera::at_view(0);
         let p = Player::at(&camera, Style::PLAYED, c.edits.clone());
+        // Until it has happened, because a busy computer can take its time.
+        let until = |c: &mut Changes, what: &dyn Fn(&Changes) -> bool| {
+            for _ in 0..500 {
+                c.follow(&p, &camera, false);
+                if what(c) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            panic!("waited for nothing");
+        };
+        let written = |c: &Changes| file.is_file() && !c.keeper.has_failed();
         // A folder in its place can be neither read nor replaced, like a file somebody else has open.
         std::fs::create_dir(&file).unwrap();
         c.keep(&p);
         std::thread::sleep(Duration::from_millis(300));
         std::fs::rename(&file, &aside).unwrap();
-        std::thread::sleep(Duration::from_millis(500));
-        c.follow(&p, &camera, false);
-        assert!(file.is_file() && c.notice.is_none());
+        until(&mut c, &written);
+        assert!(c.notice.is_none());
         // For good, it is said. And said again the next time.
         for _ in 0..2 {
             std::fs::remove_file(&file).unwrap();
             std::fs::rename(&aside, &file).unwrap();
             c.keep(&p);
-            std::thread::sleep(Duration::from_millis(1500));
-            c.follow(&p, &camera, false);
-            assert!(c.notice.take().is_some());
+            until(&mut c, &|c| c.notice.is_some());
+            c.notice = None;
             std::fs::rename(&file, &aside).unwrap();
             c.keep(&p);
-            std::thread::sleep(Duration::from_millis(300));
-            c.follow(&p, &camera, false);
+            until(&mut c, &written);
             assert!(c.notice.is_none());
         }
     }
