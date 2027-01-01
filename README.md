@@ -6,7 +6,7 @@ It runs on its own engine, written in Rust and Vulkan for this game alone.
 
 ![Six styles seen from the same places](docs/images/styles.jpg)
 
-**Status: very early.** There is a window, a free camera, and one slice of the city in six styles: Basilica, Monolith, Engraving, Lattice, Ossuary and Refined Engraving. Press 1 to 6 to switch between them where you stand. One of them, or a mix, will become the look of the game. There is no gameplay yet.
+**Status: very early.** There is a window, a free camera, and one slice of the city. The game will look like an antique engraving: ink on parchment, with gold and crimson where they mean something. That is style 6, and it starts there. The five other styles it was chosen from are on keys 1 to 5. There is no gameplay yet.
 
 - [Design](docs/DESIGN.md): what the game is, and why the engine is built the way it is
 - [Styles](docs/STYLES.md): how a style is put together

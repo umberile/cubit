@@ -13,21 +13,21 @@ A window, a free camera and one slice of the city.
 - [x] Pictures without a window (`--shot`), for checking changes automatically
 - [ ] Frame rate measured on a real graphics card
 
-## M1: Style lab · waiting for a choice
+## M1: Style lab · done
 
-One scene and six 3D styles you can switch between while standing in it: Basilica, Monolith, Engraving, Lattice, Ossuary, and Refined Engraving, which is made to be played in. See [the design doc](DESIGN.md#art-direction--open).
+One scene and six 3D styles you can switch between while standing in it: Basilica, Monolith, Engraving, Lattice, Ossuary, and Refined Engraving, which is made to be played in. See [the design doc](DESIGN.md#art-direction--decided).
 
 - [x] A style can replace shapes, materials, light and air
 - [x] Shadows from a distant light, and glass that bends what is behind it
 - [x] Six styles, the same viewpoints, switching in place
 - [x] Frame rate and GPU time in the title bar
+- [x] A direction: **Refined Engraving**, and a palette of four colors that each mean something
 - [ ] Measured on a real graphics card
-
-**Done when** you have picked a direction.
 
 ## M2: A body
 
 - Walking, falling, climbing and colliding, at any distance from the origin
+- Hands you can see, drawn in the same ink, with one scar that can turn to gold
 - The lamp casts shadows
 - First sound: breath, footsteps, the chord
 - Settings: exposure, field of view, mouse, resolution
@@ -56,8 +56,9 @@ One scene and six 3D styles you can switch between while standing in it: Basilic
 ## M5: Angels and likeness
 
 - Measurers and Menders, following disorder to its source
-- Being mended: a first three steps of likeness, each a real trade
-- The slower way to heal
+- Being mended: a first three steps of likeness, each a real trade, each another golden seam
+- The slower way to heal, which leaves black scars
+- The archangel: one appearance, which changes the city for good
 
 **Done when** a tester hesitates before accepting help.
 

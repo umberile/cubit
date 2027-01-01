@@ -40,7 +40,7 @@ There is **one city**, the same for every player, generated from a fixed seed. L
 ### Three layers · Proposed
 
 - **The Upper City.** White stone, gold and stillness. There is no sun and no night: light comes from the centre of the city, so the way inward is always brighter and the way out is always darker. That makes the light itself a compass.
-- **The Street.** Pure gold, like transparent glass. It is a floor for those who belong and a lid for everyone else.
+- **The Street.** Pure gold, like transparent glass. It is a floor for those who belong and a lid for everyone else. It is drawn as bare parchment with gold only in its rims, so that gold stays rare.
 - **The Foundations.** Everything below the street that is no longer worth powering. Red jasper, rot, dead mains and cables. This is where you can live, because nothing here is watching closely.
 
 ### The twelve foundations as deep biomes · Proposed
@@ -100,7 +100,7 @@ There is no stealth meter. You add disorder to the district you stand in: more w
 
 ### Angels · Proposed
 
-Maintenance intelligences. They speak gently and never lie.
+Maintenance intelligences. They speak gently and never lie. One mind stands above them, and is described below.
 
 - **Measurers** find you. They hold a gold rod to things and record how far off they are.
 - **Menders** fix you.
@@ -109,11 +109,25 @@ Maintenance intelligences. They speak gently and never lie.
 
 Violence is possible but self-defeating, because a broken angel is a large, bright spill of disorder and more will come.
 
+### The archangel · Decided, details proposed
+
+The main mind of the city is a figure like Michael. You meet it rarely. It is terrifying, and the world is different afterwards.
+
+*Proposed:*
+
+- **It has no routine.** It does not patrol, and it cannot be farmed or fought. It comes for reasons that belong to the whole city: a district lost, the reserve touched, a gate threatened, or you at a turning point.
+- **Every appearance changes the city for good.** A district sealed, a foundation relit, a hall unmade. The change is saved like any other, and other players will have different ones.
+- **It may break the rules of the picture.** It alone can flood a whole district with gold, or wipe the ink off the page. You know what has arrived before you see it.
+- **It does not hate you.** Like the other angels it is sincere, which is what makes it frightening.
+- A handful of appearances in a whole playthrough, each built by hand.
+
+*Open:* its name, and whether the Choir advises it or is part of it.
+
 ### Healing makes you like them · Proposed
 
 You cannot die here, because death is untidy. When you fall, you wake up mended.
 
-Each repair raises your **likeness**, from 0 to 12. Each step gives something and takes something, permanently:
+Each repair raises your **likeness**, from 0 to 12. Each step gives something and takes something, permanently, and shows on your body as [gold](#golden-seams--proposed):
 
 - You stop feeling cold, and you stop leaving footprints.
 - Doors begin to open for you, and moss dies where you walk.
@@ -135,9 +149,48 @@ There is a slower alternative. You can treat yourself with scavenged things, whi
 
 ## 5. Look and sound
 
-### Art direction · Open
+### Art direction · Decided
 
-Undecided on purpose. The **style lab** shows one scene in six styles, on keys 1 to 6. They share the floor plan and the viewpoints, and differ in shape, material and light as well as color. [STYLES.md](STYLES.md) explains how one is built.
+The game is an antique engraving you can walk into. The style is **Refined Engraving**: every tone is made of ink lines on parchment, and the rules below decide where the lines go.
+
+- **Paths are open.** Floors, bridges and stair treads get one set of lines, far apart, and never turn black.
+- **Shadow on a path is soft.** It is a single set of strokes that runs the way the light falls. It gives the floor depth without crosshatching.
+- **Monuments and shadows stay dense.** Giants, wings, statues and arches keep both sets of lines. So does the underlayer, which should feel oppressive.
+- **Distance is simple.** Far walls lose their joints, their second set of lines and then their small creases, and their ink thins to brown.
+- **Lines fit the screen.** Their spacing follows its height, and is never finer than 5 pixels.
+- **Turning fast** lets part of the ink spread between the lines, so that they flicker less. They never disappear.
+
+*Still to do:* bold outlines for what you can use or should fear. Nothing in the city is usable yet.
+
+### The palette · Decided
+
+Four colors, and each one means something. Nothing is colored because it looks nice there.
+
+| | Means | Where it is |
+|---|---|---|
+| **Parchment** | Creation, purity and physical existence | Everything that is. The more perfect a place, the barer the sheet |
+| **Black ink** | Structure, shadow and the unknowable | Lines, darkness, and the void outside the gate |
+| **Gold** | Divine authority, salvation and angelic intervention | Halos, the ring over the gate, the wheels in the vault, the rim of the wheel in the street |
+| **Crimson** | Machinery, expenditure and mortality | The jasper below. *Proposed:* a dead machine is black, and one that is being paid for shows crimson |
+
+What follows from it:
+
+- Gold never marks loot, goals or buttons, and crimson is never decoration. Menus and signs obey the same table.
+- No other color enters the city without a reason as strong as these four. The gemstone foundations will each need an answer to this.
+- Gold stays rare. If a place has a lot of it, something has happened there.
+
+### Golden seams · Proposed
+
+When an angel mends you, the wound closes as a fine seam of gold. A black-ink scar you already had can turn to gold too. Every repair adds more, so you read your likeness on your own hands, and the city's offer of salvation needs no dialogue and no meter.
+
+- Wounds you treat yourself stay black ink. They are ugly, and they are yours.
+- Crimson is what you bleed. At the step where you lose the color red, you can no longer see that you are mortal.
+- At 12 there is no ink left on you, only parchment and gold.
+- The seams must be beautiful. If they look like a disease, nobody will be tempted.
+
+### The style lab
+
+Six styles were built to choose from, and stay on keys 1 to 6 for comparison. They share the floor plan and the viewpoints. [STYLES.md](STYLES.md) explains how one is built.
 
 ![Six styles seen from the same places](images/styles.jpg)
 
@@ -150,19 +203,7 @@ Undecided on purpose. The **style lab** shows one scene in six styles, on keys 1
 | **Ossuary** | Grown and not built: ribs, sockets, stretched skin, no straight lines | Pearl, wax, bone, wet jasper | Dim, close, light passing through thin walls |
 | **Refined Engraving** | Engraving's | Ink lines on parchment, open on paths and far away, with gold for what is sacred | Engraving's |
 
-Engraving is the foundation. Left as it is, it tires the eye over hours and flickers in motion. A first answer moved the tones from lines to ink wash. It was calm, and no longer an engraving, so it was dropped. Refined Engraving, on key 6, keeps every tone in ink lines on parchment, and only changes where the lines are:
-
-- **Paths are open.** Floors, bridges and stair treads get one set of lines, far apart, and never turn black.
-- **Monuments and shadows stay dense.** Giants, wings, statues and arches keep both sets of lines.
-- **Distance is simple.** Far walls lose their joints, their second set of lines and then their small creases, and their ink thins to brown.
-- **Gold is only for what is sacred.** Halos, the wheels in the vault, the ring over the gate, and the rim of the wheel in the street.
-- **Parchment everywhere.** No grey or blue.
-- **Lines fit the screen.** Their spacing follows its height, and is never finer than 5 pixels.
-- **Turning fast** lets part of the ink spread between the lines, so that they flicker less. They never disappear.
-
-Not done: bold outlines for what you can use or should fear. Nothing in the city is usable yet.
-
-The style may also be a mechanic. If the upper city and the underlayer end up in different styles, likeness could blend one into the other as you change.
+The original Engraving tired the eye over hours and flickered in motion. A first answer moved the tones from lines to ink wash. It was calm, and no longer an engraving, so it was dropped.
 
 ### Sound · Proposed
 
@@ -213,9 +254,9 @@ A save is a list of differences from the generated city: piece *n* of cell *c* r
 
 ### Light
 
-The city has no sun, so there are no sun shadows. Light comes from a direction (the centre) and from surfaces. Ambient occlusion, fog and glow do most of the work.
+The city has no sun. Its light falls from the centre, as one distant light with real shadows. The renderer works out how light a surface is, and the last pass turns that into the width of its lines.
 
-- *Now*: directional ambient light, screen-space occlusion, ray-marched fog, bloom, and the player's lamp.
+- *Now*: the distant light and its shadows, ambient light, screen-space occlusion, haze, and the player's lamp.
 - *Later*: a volume of light probes driven by district power, so a failing district actually goes dark; shadows for the lamp; fog that responds to local lights; real refraction in gems. Ray tracing only as an option.
 
 ### Layout
@@ -241,7 +282,7 @@ crates/game     window, input, camera, and later the player, angels and simulati
 
 ## 8. Open questions
 
-1. Which art style, or which pair?
+1. What is the archangel called, and what makes it come?
 2. Are there other people, or signs that there were? The premise is lonelier without them.
 3. Does the game ever speak in text, or is everything shown?
 4. How long should one playthrough last?

@@ -33,7 +33,7 @@ fn main() {
 fn run() -> Result<(), String> {
     let mut camera = camera::Camera::at_view(0);
     let mut turning = 0.0f32;
-    let mut style = Style::Basilica;
+    let mut style = Style::Refined;
     let mut shot = None;
     let mut size = (1920, 1080);
     let mut lamp = true;

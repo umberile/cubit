@@ -129,6 +129,9 @@ void main() {
     // ---- Light ----
     float ndl = dot(N, F.sun);
     float sun = smoothstep(0.02, 0.15, ndl) * sunlit(inPos, N);
+#ifdef REFINED
+    float shade = shape == STAIR ? 0.0 : path * (1.0 - sun) * smoothstep(60.0, 180.0, inward);
+#endif
     // Walls are either lit or not. Bodies and feathers are modelled.
     bool figure = material == FIGURE || material == FEATHER;
     if (figure) sun *= sat(0.30 + 1.1 * ndl);
@@ -207,9 +210,9 @@ void main() {
         light *= 1.0 - 0.62 * inlay * smoothstep(3.0, 0.8, pixels);
 #ifdef REFINED
         // Only the rim of the wheel is gold.
-        light = mix(light, 1.0, 0.35 * inlay);
         gold = bandAt(hub - 39.0, 2.6, hubStep) * smoothstep(3.0, 0.8, pixels);
         light = mix(light, max(light, 0.75), gold);
+        shade = max(shade, 0.8 * inlay * smoothstep(3.0, 0.8, pixels) * (1.0 - gold));
 #endif
     }
     if (shape == CHOIR) {
@@ -227,6 +230,13 @@ void main() {
         light += 260.0 * cone * (0.25 + 0.75 * sat(dot(N, V))) / (dist * dist + 260.0) * smoothstep(420.0, 60.0, dist);
     }
 
+#ifdef REFINED
+    if (shade > 0.5) {
+        kind = SHADED;
+        openLines(kind, dist);
+    }
+#endif
+
     // ---- Lines ----
     // A thing with room for only a few lines gives up its own: from there on everything is cut by
     // the same long level strokes, which run on from one piece to the next.
@@ -238,6 +248,12 @@ void main() {
     vec2 stroke = abs(N.y) > 0.75 ? city.xz : vec2(city.x + city.z, city.y);
     way += seed * 3.0;
     vec2 ownX = dFdx(way), ownY = dFdy(way), strokeX = dFdx(stroke), strokeY = dFdy(stroke);
+#ifdef REFINED
+    // Shadow on a path is one soft set of strokes that runs the way the light falls.
+    vec2 fall = normalize(vec2(-F.sun.x, F.sun.z));   // `city` counts inward, against x
+    vec2 falling = vec2(dot(city.xz, fall), dot(city.xz, vec2(-fall.y, fall.x)));
+    float fallStep = stepOf(falling.y);
+#endif
     vec2 lines = vec2(0.0);
     if (own > 0.0) lines = cross2(way, ownX, ownY) - (1.0 - own);
     if (own < 1.0) lines = max(lines, cross2(stroke, strokeX, strokeY) - own);
@@ -246,7 +262,8 @@ void main() {
     joints *= detail;
     // A path is open: one set of lines, and never so dark that its edge is lost against the wall. The
     // risers between treads stay dark, so that a stair reads as steps.
-    light = mix(light, 0.50 + 0.50 * light, path);
+    light = mix(light, 0.50 + 0.50 * light, path) * (1.0 - 0.18 * shade * mix(0.5, 1.0, powered));
+    if (kind == SHADED) first = cut(falling.y, falling.x, fallStep, UNIT);
     if (shape == STAIR && path < 0.5) light *= 0.72;
     // Far walls lose their second set of lines, but not in shadow, and monuments keep theirs.
     float simple = kind == MONUMENT ? smoothstep(1400.0, 3000.0, dist)
