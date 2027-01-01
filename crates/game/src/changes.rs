@@ -10,7 +10,7 @@ use crate::solid::Hindrance;
 use cubit_render::{Align, Face, Page, INK, PAPER};
 use cubit_sound::Cue;
 use cubit_world::edits::Verb;
-use cubit_world::stops::{stop_foot, stop_near};
+use cubit_world::stops::{ground, stop_foot, stop_near};
 use cubit_world::{Change, Edits, Kind, PartId, Style};
 use glam::{DVec3, IVec3};
 use std::path::Path;
@@ -85,6 +85,11 @@ impl Changes {
         self.notice = Some((text.into(), None));
     }
 
+    pub fn say_gone(&mut self, player: &Player) {
+        let whence = if player.home.is_some() { "last cage" } else { "gate" };
+        self.say(&format!("The place where you stood is gone. You wake at the {whence}."));
+    }
+
     /// For whoever has never been here. Nothing else on the screen says what can be done.
     pub fn greet(&mut self) {
         if self.notice.is_none() && self.now.wounds.is_none() && self.keeper.is_saving() {
@@ -101,12 +106,11 @@ impl Changes {
         // Whoever starts at a cage of their own choice has just used that one.
         player.home = if place { home.or(player.home) } else { player.home.or(home) };
         let Some(feet) = self.now.feet.filter(|_| place) else { return };
-        // The game starts in the engraved city, whatever style you left it in.
-        let Some(body) = player.solids.room_near(feet).map(Body::standing) else {
+        let feet = feet + DVec3::Y * ground(player.solids.style, feet);
+        let Some(body) = player.solids.room_near(feet, 1.5).map(Body::standing) else {
             // That a save cannot be kept matters more.
             if self.notice.is_none() {
-                let whence = if player.home.is_some() { "last cage" } else { "gate" };
-                self.say(&format!("The place where you stood is gone. You wake at the {whence}."));
+                self.say_gone(player);
             }
             if player.home.is_some() {
                 player.body = Body::standing(player.wakes_at());
@@ -126,7 +130,9 @@ impl Changes {
             since.get_or_insert_with(Instant::now);
         }
         if !flying && player.body.stance == Stance::Ground {
-            self.now.feet = Some(player.body.feet);
+            // As in the engraved city, where the next start is, whatever style this is.
+            let feet = player.body.feet;
+            self.now.feet = Some(feet - DVec3::Y * ground(player.solids.style, feet));
             self.now.look = [camera.yaw, camera.pitch].map(f32::to_degrees);
         }
         self.target = if self.aiming && !flying && player.closed() < 0.5 { player.solids.aim(camera.position, camera.forward(), REACH) } else { None };
@@ -661,12 +667,12 @@ mod tests {
                     p.step(&Wish::default(), DT);
                 }
                 let mut c = Changes::open(None);
-                c.now.feet = Some(p.body.feet);
+                c.follow(&p, &camera, false);
                 let mut camera = Camera::at_view(0);
                 let mut q = Player::at(&camera, Style::Refined, Arc::default());
                 c.resume(&mut q, &mut camera, true);
-                let off = q.body.feet - p.body.feet;
-                assert!(c.notice.is_none() && off.with_y(0.0).length() < 0.01, "{style:?}: {begins} became {}", q.body.feet);
+                let off = q.body.feet - begins;
+                assert!(c.notice.is_none() && off.with_y(0.0).length() < 1.0, "{style:?}: {begins} became {}", q.body.feet);
                 for _ in 0..120 {
                     assert_eq!(q.step(&Wish::default(), DT), None, "{style:?}: woke and broke");
                 }
@@ -733,5 +739,36 @@ mod tests {
         let mut c = Changes::open(Some(&f));
         c.greet();
         assert!(c.notice.is_none());
+    }
+
+    /// Around the first crossing with its drawbridge, and around a cage deep down.
+    #[test]
+    fn another_style_drops_nobody() {
+        let cage = Stop { side: 2, level: -5, hall: 4, g: 176 };
+        let others = [Style::Basilica, Style::Monolith, Style::Lattice, Style::Ossuary];
+        std::thread::scope(|s| {
+            for (old, new) in others.into_iter().flat_map(|o| [(o, Style::Refined), (Style::Refined, o)]) {
+                s.spawn(move || {
+                    let crossing = [0.0, 77.0, 160.0, 238.0].map(|z| at(2.0, 0.2, z));
+                    let deep = [(0.0, 0.0), (-31.0, 9.0), (17.0, -38.0)].map(|(x, z)| cage.landing(old).unwrap() + DVec3::new(x, 0.3, z));
+                    for (begins, jumps) in crossing.into_iter().chain(deep).flat_map(|b| [(b, false), (b, true)]) {
+                        let camera = Camera { position: begins + DVec3::Y * crate::body::EYE, ..Camera::at_view(0) };
+                        let mut p = Player::at(&camera, old, Arc::default());
+                        for i in 0..60 {
+                            p.step(&Wish { jump: jumps && i == 52, ..Wish::default() }, DT);
+                        }
+                        if p.body.feet.distance(begins) > 3.0 {
+                            continue;
+                        }
+                        p.restyle(new);
+                        for _ in 0..150 {
+                            assert_eq!(p.step(&Wish::default(), DT), None, "{old:?} {new:?} {jumps} at {begins}");
+                        }
+                        let body = Body::standing(p.body.feet + DVec3::Y * 0.005);
+                        assert!(p.solids.has_room(&body.capsule()), "{old:?} {new:?} {jumps} at {begins}: ended at {}", body.feet);
+                    }
+                });
+            }
+        });
     }
 }

@@ -58,7 +58,7 @@ If you fall out of the city, you wake at the last cage you used.
 
 In the menu, use the mouse, or the arrow keys and Enter. Your choices are kept in `settings.txt` next to the program. Delete it to start over. If the game runs slowly, lower the resolution first.
 
-The style, frame rate, GPU time and position are in the title bar. A new style takes a moment to load, and the old one stays until it is ready.
+The style, frame rate, GPU time and position are in the title bar. A new style takes a moment to load, and the old one stays until it is ready. If it has a wall or nothing at all where you stand, you wake at your last cage.
 
 ## Your save
 

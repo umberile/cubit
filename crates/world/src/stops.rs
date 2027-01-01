@@ -99,7 +99,7 @@ impl Stop {
     fn cell(self) -> IVec3 {
         let y = match self.level {
             0.. => 0,
-            deep => (deep + 1) * FOUNDATION - DEEP[(-1 - deep) as usize].0,
+            deep => floor(-1 - deep),
         };
         self.address().base() + IVec3::new(HALF_CITY - 1 - self.g, y, 0)
     }
@@ -109,17 +109,9 @@ impl Stop {
         Some(stop_foot(self)? + DVec3::new(0.0, self.rise(style) + 0.05, AWAY))
     }
 
-    /// How much higher everything is because the ground is, in some styles. Most of all in the foundations.
+    /// How much higher everything is because the ground is, in some styles.
     pub fn rise(self, style: Style) -> f64 {
-        match style {
-            // Its street is a back, and falls away to the sides.
-            Style::Ossuary if self.level >= 0 => -0.45,
-            _ if self.level >= 0 => 0.0,
-            Style::Monolith => 0.5,
-            Style::Lattice => 17.5,
-            Style::Ossuary => 13.5,
-            _ => 0.0,
-        }
+        rise(style, self.level < 0)
     }
 
     /// Any one of them. The foundations come up more often than their share, or nobody would see them.
@@ -129,6 +121,36 @@ impl Stop {
         let row = Row::of(below(4), level, below(2 * LAST_HALL + 1) - LAST_HALL).expect("all of these exist");
         row.stop(below(row.len()))
     }
+}
+
+/// How much higher the ground is than in the engraved city. Most of all in the foundations.
+fn rise(style: Style, deep: bool) -> f64 {
+    match style {
+        // Its street is a back, and falls away to the sides.
+        Style::Ossuary if !deep => -0.45,
+        _ if !deep => 0.0,
+        Style::Monolith => 0.5,
+        Style::Lattice => 17.5,
+        Style::Ossuary => 13.5,
+        _ => 0.0,
+    }
+}
+
+/// The same wherever somebody's feet are: how much higher they would be than in the engraved city.
+pub fn ground(style: Style, feet: DVec3) -> f64 {
+    // A little higher, as in `stop_near`, but in the cell above it is no ground any more.
+    let Some(s) = spot(cell_at(feet + DVec3::Y * 3.5)) else { return 0.0 };
+    match s.part {
+        Part::Nave if s.local.y == floor(0) => rise(style, true),
+        Part::Deep(n) if s.local.y == floor(n as i32) => rise(style, true),
+        _ if s.local.y == 0 => rise(style, false),
+        _ => 0.0,
+    }
+}
+
+/// The lowest open cells of a foundation, counted from 0.
+fn floor(n: i32) -> i32 {
+    -n * FOUNDATION - DEEP[n as usize].0
 }
 
 /// The middle of the cage's floor, or `None` if there is no such stop.

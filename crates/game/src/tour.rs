@@ -1,6 +1,6 @@
 //! A walk around the city that is the same for everybody, so that two computers, or two versions, can
-//! be compared. F12 starts it, and its results are in `log.txt`. It goes around twice: first as usual,
-//! then leaving out what is behind walls, to see whether that helps.
+//! be compared. F12 starts it, and its results are in `log.txt`. Every place is measured twice in a
+//! row: as usual, and then leaving out what is behind walls, to see whether that helps.
 
 use crate::camera::{Camera, VIEWS};
 use crate::log::{self, Tally};
@@ -56,7 +56,7 @@ impl Tour {
             self.hiding = !self.hiding && !self.plain;
             if self.leg > VIEWS.len() {
                 let [without, with] = self.gpu;
-                let with = if self.plain { "no time".into() } else { format!("{with:.2} ms") };
+                let with = if self.plain { "not measured".into() } else { format!("{with:.2} ms") };
                 log::line(&format!("TOUR: finished. GPU time for a frame, over all places: {without:.2} ms without hiding, {with} with it."));
                 return None;
             }
@@ -72,6 +72,11 @@ impl Tour {
         // Then down the nave, fast enough that the city has to be built on the way.
         let mut c = Camera::at_view(0);
         c.yaw = 0.0;
+        if self.time == 0.0 {
+            // For one picture far from everything, so that both times all of it has to be built.
+            c.position.x += 100_000.0;
+            return Some(c);
+        }
         c.position += DVec3::new(-120.0 * measured as f64, 20.0, 0.0);
         Some(c)
     }

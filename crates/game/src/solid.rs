@@ -1,7 +1,7 @@
 //! What can be touched. The body collides with the very triangles that are drawn, in every style, so
 //! there are no invisible walls and nothing to keep in step by hand.
 
-use crate::body::Body;
+use crate::body::{Body, FLAT};
 use cubit_render::{solid_shapes, Corner};
 use cubit_world::city::is_open;
 use cubit_world::measure::{cell_at, cell_origin};
@@ -316,11 +316,11 @@ impl Solids {
     }
 
     /// Whether a body stands on one of these pieces, or just above.
-    fn carry(&self, pieces: &[Placed], body: &Capsule) -> bool {
+    fn carry(&self, pieces: &[Placed], body: &Capsule, flat: f32) -> bool {
         // Seen from much lower, an edge you stand on is beside you, and no longer under you.
         [0.05, 0.3].into_iter().any(|down| {
             let under = Capsule { feet: body.feet - DVec3::Y * down, ..*body };
-            self.press(pieces, &under, |n| n.y > 0.3).is_some()
+            self.press(pieces, &under, |n| n.y > flat).is_some()
         })
     }
 
@@ -376,7 +376,7 @@ impl Solids {
         };
         let held = Capsule { radius: body.radius + 0.25, ..*body };
         let gone = only(&old, &new);
-        if self.carry(&gone, body) || climbing && self.press(&gone, &held, |_| true).is_some() {
+        if self.carry(&gone, body, 0.3) || climbing && self.press(&gone, &held, |_| true).is_some() {
             return Some(Hindrance::Standing);
         }
         let wide = Capsule { radius: body.radius + 0.5, ..*body };
@@ -390,6 +390,11 @@ impl Solids {
     /// Whether a body may stay here: on something, not inside anything, and not deep in the stone
     /// between the halls.
     pub fn has_room(&mut self, body: &Capsule) -> bool {
+        self.is_free(body) && self.carry(&self.near, body, 0.3)
+    }
+
+    /// The same for somebody who is in the air.
+    pub fn is_free(&mut self, body: &Capsule) -> bool {
         let cell = cell_at(body.feet);
         let near = (0..27).any(|i| is_open(cell + IVec3::new(i % 3, i / 3 % 3, i / 9) - 1));
         // Ground that was written down in tenths of a millimetre may be a hair higher.
@@ -400,15 +405,22 @@ impl Solids {
         let inside = self.near.iter().any(|p| p.shape == Shape::BLOCK.0 && p.holds(middle, 0.25));
         // Asking is no leak.
         self.leaks = leaks;
-        fits && !inside && self.carry(&self.near, body)
+        fits && !inside
     }
 
-    /// The nearest height at which a body may stay, because another style can have its ground higher
-    /// or lower. Most of all in the foundations.
-    pub fn room_near(&mut self, feet: DVec3) -> Option<DVec3> {
-        let heights = (0..=360).flat_map(|i| [1.0, -1.0].map(|way| way * i as f64 * 0.05));
+    /// The nearest height at which a body may stay, because no two styles have quite the same ground. It
+    /// is only looked for close by, and as far down as is asked for. What is higher up is another place,
+    /// like the top of a bridge.
+    pub fn room_near(&mut self, feet: DVec3, down: f64) -> Option<DVec3> {
         // A hair higher, or the ground itself would be in the way.
-        heights.map(|h| feet + DVec3::Y * (h + 0.005)).find(|at| self.has_room(&Body::standing(*at).capsule()))
+        let body = |h: f64| Body::standing(feet + DVec3::Y * (h + 0.005)).capsule();
+        if self.has_room(&body(0.0)) {
+            return Some(body(0.0).feet);
+        }
+        let near = (1..=15).flat_map(|i| [0.1, -0.1].map(|step| step * i as f64));
+        let heights = near.chain((16..).map(|i| -0.1 * i as f64).take_while(|h| *h >= -down));
+        // Where you did not stand before, it has to be flat enough to stand on.
+        heights.map(body).find(|b| self.is_free(b) && self.carry(&self.near, b, FLAT)).map(|b| b.feet)
     }
 
     /// Makes changes in these cells solid.

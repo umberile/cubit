@@ -239,13 +239,11 @@ impl Keeper {
         let mut known = fs::read(folder.join(FILE)).ok();
         let thread = std::thread::spawn(move || {
             while let Ok(mut text) = receive.recv() {
-                // Only the newest matters.
-                while let Ok(newer) = receive.try_recv() {
-                    text = newer;
-                }
                 // Another program may have it open for a moment.
                 let done = (0..10).any(|n| {
                     std::thread::sleep(std::time::Duration::from_millis(if n > 0 { 100 } else { 0 }));
+                    // Only the newest matters.
+                    text = receive.try_iter().last().unwrap_or(std::mem::take(&mut text));
                     replace(&folder, &text, &mut known).is_ok()
                 });
                 failed.store(!done, Ordering::Relaxed);

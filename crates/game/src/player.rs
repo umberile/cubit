@@ -6,7 +6,7 @@ use crate::hands::{Doing, Motion, Wounds};
 use crate::solid::Solids;
 use crate::travel::{Journey, Turn, MOST};
 use cubit_render::Hands;
-use cubit_world::stops::{stop_near, Stop};
+use cubit_world::stops::{ground, stop_near, Stop};
 use cubit_world::{Edits, Style};
 use glam::DVec3;
 use std::sync::Arc;
@@ -85,31 +85,44 @@ impl Player {
 
     pub fn move_to(&mut self, camera: &Camera) {
         self.body = Body::standing(camera.position - DVec3::Y * EYE);
-        self.journey = None;
+        // Whatever was happening to the body, it is over.
+        (self.journey, self.down, self.waits, self.lost) = (None, None, None, false);
     }
 
-    /// Changes what everything is made of. At a cage the ground can be at another height then, and
-    /// whoever stands or sleeps there comes along.
-    pub fn restyle(&mut self, style: Style) {
-        if let Some(stop) = stop_near(self.body.feet) {
-            self.body.feet.y += stop.rise(style) - stop.rise(self.solids.style);
-        }
+    /// Changes what everything is made of. The ground can be at another height then, and you come along.
+    /// Something can stand where you are that was not there before, or nothing at all. Then you get the
+    /// nearest place beside it. False if there is none, and you wake up at the last cage.
+    pub fn restyle(&mut self, style: Style) -> bool {
+        let rise = ground(style, self.body.feet);
+        self.body.feet.y += rise - ground(self.solids.style, self.body.feet);
         self.solids = Solids::new(style, self.solids.edits.clone());
-        if self.body.stance != Stance::Ground {
-            return;
-        }
-        // Something can stand here now that was not here before, or nothing at all. A little higher or
-        // lower is left to the body itself.
         let feet = self.body.feet;
+        // Ground that high is nowhere even, and where it is lower you go down with it.
+        let jump = if self.body.stance == Stance::Air { 1.5 } else { 0.0 };
+        let down = rise.max(1.5) + jump;
+        let here = self.solids.room_near(feet, down);
+        let free = self.solids.is_free(&self.body.capsule());
+        let goes_on = match self.body.stance {
+            Stance::Ground => false,
+            Stance::Climbing => free,
+            // In the middle of a jump, or of a fall that began long before.
+            Stance::Air => free && (self.body.velocity.y < -8.0 || here.is_some_and(|h| feet.y - h.y < 3.0)),
+        };
+        if goes_on {
+            return true;
+        }
         let around = (1..=4).flat_map(|ring| {
             let (near, far) = (ring as f64 * 2.8, ring as f64 * 4.0);
             [(far, 0.0), (-far, 0.0), (0.0, far), (0.0, -far), (near, near), (near, -near), (-near, near), (-near, -near)]
         });
-        let room = std::iter::once((0.0, 0.0)).chain(around).find_map(|(x, z)| self.solids.room_near(feet + DVec3::new(x, 0.0, z)));
-        let to = room.unwrap_or_else(|| self.wakes_at());
-        if to.distance(feet) > 0.5 {
-            self.body = Body::standing(to);
+        let room = here.or_else(|| around.into_iter().find_map(|(x, z)| self.solids.room_near(feet + DVec3::new(x, 0.0, z), down)));
+        match room {
+            Some(to) => self.body = Body::standing(to),
+            // As if you had fallen out of the city, but nothing breaks.
+            None if self.journey.is_none() => (self.lost, self.down) = (true, Some(0.0)),
+            None => {}
         }
+        room.is_some() || self.journey.is_some()
     }
 
     /// Whether there is nothing that keeps you from using a cage.

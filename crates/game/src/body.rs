@@ -20,7 +20,7 @@ const TERMINAL: f32 = 55.0;
 /// The tallest thing that can be stepped onto without climbing.
 const STEP: f32 = 0.5;
 /// Steeper ground than this (the cosine of 50 degrees) cannot be stood on.
-const FLAT: f32 = 0.64;
+pub const FLAT: f32 = 0.64;
 /// Landing faster than this breaks you. It is a fall of about seven metres.
 pub const BREAKS: f32 = 13.5;
 /// The body never moves further than this at once, so it cannot pass through anything.

@@ -162,7 +162,10 @@ pub fn open(start: Start) -> Result<(), String> {
     };
     events.run_app(&mut app).map_err(|e| format!("The window system stopped: {e}"))?;
     app.save();
-    app.changes.keep(&app.player);
+    // Whoever never saw the city has not been here.
+    if app.renderer.is_some() {
+        app.changes.keep(&app.player);
+    }
     app.failure.map_or(Ok(()), Err)
 }
 
@@ -533,8 +536,12 @@ impl App {
             if next.is_settled() && renderer.is_settled() {
                 renderer.clear_style(self.streamer.style);
                 self.streamer = self.next.take().unwrap();
-                self.player.restyle(self.streamer.style);
+                let stays = self.player.restyle(self.streamer.style);
                 log::line(&format!("now in {}", self.streamer.style.name()));
+                if !stays && !self.flying {
+                    log::line("there is no room here in this style, and you wake up elsewhere");
+                    self.changes.say_gone(&self.player);
+                }
             }
         }
         let time = self.time as f32;
