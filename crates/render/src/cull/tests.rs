@@ -180,6 +180,19 @@ fn places_all_over_the_city_look_the_same() {
     }
 }
 
+/// A picture can be a single pixel, and a level of the pyramid one block wide and hundreds high.
+#[test]
+fn pictures_of_any_shape_look_the_same() {
+    let style = Style::Refined;
+    let view = at(style, Address { side: 3, hall: 0, storey: 0 }, ([200.0, -26080.0, 30.0], [20.0, 10.0]));
+    for (width, height) in [(1, 1), (17, 1000), (1000, 17), (255, 257)] {
+        let Some(mut s) = stage(width, height) else { return };
+        s.load(style, view.position);
+        let sifted = s.check(&format!("{width}x{height}"), &view);
+        assert!(sifted.hidden > 0, "nothing is hidden at {width}x{height}");
+    }
+}
+
 #[test]
 fn no_camera_sees_a_difference() {
     let style = Style::Refined;
