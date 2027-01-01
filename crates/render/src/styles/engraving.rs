@@ -35,20 +35,21 @@ pub fn look() -> Look {
 }
 
 fn shapes(m: &mut Meshes, set: &mut ShapeSet) {
-    set.define(m, COLOSSUS, |m| colossus(m, 72, 30));
-    set.define_far(m, COLOSSUS, |m| colossus(m, 20, 12));
-    set.define(m, WING, |m| wing(m, 8));
-    set.define_far(m, WING, |m| wing(m, 3));
-    set.define(m, ANGEL, |m| figure(m, Vec3::ZERO, Vec3::ONE, 24, 9));
+    set.define_far(m, Shape::COLUMN, |m| tube(m, 9, &[(1.0, -1.0), (1.0, 1.0)], |p| p));
+    set.define(m, COLOSSUS, |m| colossus(m, [29, 68, 22], 5));
+    set.define_far(m, COLOSSUS, |m| colossus(m, [11, 24, 8], 1));
+    set.define(m, WING, |m| wing(m, 5));
+    set.define_far(m, WING, |m| wing(m, 2));
+    set.define(m, ANGEL, angel);
     set.define_far(m, ANGEL, |m| distant_figure(m, Vec3::ZERO, Vec3::ONE));
-    set.define(m, CHOIR, |m| choir(m, |m, at, size| figure(m, at, size, 8, 5)));
+    set.define(m, CHOIR, |m| choir(m, |m, at, size| chorister(m, at, size, 9)));
     set.define_far(m, CHOIR, |m| choir(m, distant_figure));
-    set.define(m, ROSE, |m| rose(m, 44, 7));
-    set.define_far(m, ROSE, |m| rose(m, 44, 0));
-    set.define(m, POINTED, |m| opening(m, 10, pointed));
-    set.define_far(m, POINTED, |m| opening(m, 3, pointed));
-    set.define(m, ROUND, |m| opening(m, 10, round));
-    set.define_far(m, ROUND, |m| opening(m, 3, round));
+    set.define(m, ROSE, |m| rose(m, 36, 5));
+    set.define_far(m, ROSE, |m| rose(m, 36, 0));
+    set.define(m, POINTED, |m| opening(m, 10, pointed, &[1.0]));
+    set.define_far(m, POINTED, |m| opening(m, 3, pointed, &[1.0]));
+    set.define(m, ROUND, |m| opening(m, 10, round, &[-1.0, 1.0]));
+    set.define_far(m, ROUND, |m| opening(m, 3, round, &[-1.0, 1.0]));
     set.define(m, STAIR, |m| stair(m, 16));
     set.define_far(m, STAIR, |m| stair(m, 1));
     set.define(m, WEDGE, |m| stair(m, 1));
@@ -112,10 +113,23 @@ fn tube(m: &mut Meshes, sides: usize, profile: &[(f32, f32)], shape: impl Fn(Vec
     sheet(m, sides, rings, at, middle);
 }
 
-/// A thin plate with a front and a back, `thick` apart, both following `at`.
-fn plate(m: &mut Meshes, nu: usize, nv: usize, thick: f32, at: impl Fn(f32, f32) -> Vec3) {
-    for side in [-1.0, 1.0] {
-        sheet(m, nu, nv, |u, v| at(u, v) + Vec3::Z * side * thick, |_| Vec3::Z * side);
+/// One feather, with a front and a back that both follow `at`. It is flat, but its normals are those
+/// of a rounded one, so that each feather in a wing can be told from the next. `half` is the size
+/// its box is used at, or anything in proportion to it, and `bend` how round it looks.
+fn feather(m: &mut Meshes, cuts: usize, half: Vec3, bend: f32, at: impl Fn(f32, f32) -> Vec3) {
+    let across = ((at(1.0, 0.5) - at(0.0, 0.5)) * half).normalize();
+    for facing in [-1.0, 1.0] {
+        let edge = |m: &mut Meshes, v: f32, side: f32| {
+            let n = Vec3::Z * facing + across * (side * 2.0 - 1.0) * bend;
+            m.vertex(at(side, v), Vec3::ZERO, n * half)
+        };
+        let mut last = [edge(m, 0.0, 0.0), edge(m, 0.0, 1.0)];
+        for i in 1..=cuts {
+            let v = i as f32 / cuts as f32;
+            let next = [edge(m, v, 0.0), edge(m, v, 1.0)];
+            m.quad(last[0], last[1], next[1], next[0]);
+            last = next;
+        }
     }
 }
 
@@ -125,28 +139,237 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Figures. They face +Z, have no faces, and stand with their wings folded up behind them.
+// Sculpture. Bodies and cloth are described as distance fields, in units of one head, with the feet
+// at y = 0 and the crown at y = 8, and then skinned with triangles. That way sleeves grow out of
+// shoulders and folds run into each other, as they do in carved stone.
 
-fn figure(m: &mut Meshes, at: Vec3, size: Vec3, sides: usize, cuts: usize) {
-    let place = |p: Vec3| at + p * size;
-    let robe = [(0.50, -1.0), (0.40, -0.7), (0.30, -0.25), (0.25, 0.05), (0.33, 0.28), (0.24, 0.42), (0.09, 0.48)];
-    tube(m, sides, &robe, |p| {
-        let fold = 1.0 + 0.13 * (p.z.atan2(p.x) * 5.0).cos() * smooth(0.3, -0.6, p.y);
-        place(Vec3::new(p.x * fold, p.y, p.z * fold * 0.8))
-    });
-    let head = [(0.07, 0.44), (0.12, 0.51), (0.125, 0.59), (0.09, 0.66), (0.0, 0.69)];
-    tube(m, sides.min(8), &head, |p| place(Vec3::new(p.x, p.y, p.z + 0.05)));
-    // Hands together.
-    tube(m, 4, &[(0.10, -0.05), (0.13, 0.12), (0.03, 0.34)], |p| place(Vec3::new(p.x, p.y, p.z + 0.27)));
-    for s in [-1.0, 1.0] {
-        // Folded wings: over the shoulder, then down to a point behind the knee.
-        plate(m, 1 + cuts / 8, cuts, 0.012, |u, v| {
-            let inner = bezier([(0.20, 0.94), (0.00, 0.50), (0.12, 0.00), (0.50, -0.86)], v);
-            let outer = bezier([(0.24, 1.00), (0.98, 1.06), (1.04, 0.00), (0.54, -0.92)], v);
-            let p = inner.lerp(outer, u);
-            place(Vec3::new(s * p.x, p.y.min(0.99), -0.42 - 0.22 * (u * PI).sin() * (1.0 - v) - 0.15 * u))
-        });
+/// Skins `field`, which is negative inside and at least zero beyond `wide` from the middle. `size`
+/// is half the box that becomes -1..1, standing on y = 0. `cuts` is the number of cells along each
+/// axis.
+fn sculpt(m: &mut Meshes, size: Vec3, wide: f32, cuts: [usize; 3], field: impl Fn(Vec3) -> f32) {
+    let [nx, ny, nz] = cuts.map(|n| n + 1);
+    let corner = |i: usize, j: usize, k: usize| {
+        let t = Vec3::new(i as f32 / cuts[0] as f32, j as f32 / cuts[1] as f32, k as f32 / cuts[2] as f32);
+        // Cells are three times taller at the feet than at the head, where the detail is.
+        Vec3::new(wide, size.y, size.z) * Vec3::new(t.x * 2.0 - 1.0, t.y * (3.0 - t.y), t.z * 2.0 - 1.0)
+    };
+    let index = |i: usize, j: usize, k: usize| (j * nz + k) * nx + i;
+    let mut values = vec![1.0; nx * ny * nz];
+    // The outermost layer stays empty, which closes the skin.
+    for j in 1..ny - 1 {
+        for k in 1..nz - 1 {
+            for i in 1..nx - 1 {
+                values[index(i, j, k)] = field(corner(i, j, k));
+            }
+        }
     }
+    let normal = |p: Vec3| {
+        const E: f32 = 0.02;
+        let d = |e: Vec3| field(p + e) - field(p - e);
+        Vec3::new(d(Vec3::X * E), d(Vec3::Y * E), d(Vec3::Z * E)).normalize_or(Vec3::Y)
+    };
+    // One vertex in every cell the surface passes through, in the middle of where it crosses the
+    // cell's edges.
+    let mut vertex = vec![u32::MAX; nx * ny * nz];
+    for j in 0..ny - 1 {
+        for k in 0..nz - 1 {
+            for i in 0..nx - 1 {
+                let at = |c: usize| (i + (c & 1), j + (c >> 1 & 1), k + (c >> 2));
+                let (mut sum, mut count) = (Vec3::ZERO, 0.0);
+                for c in 0..8 {
+                    for bit in [1, 2, 4] {
+                        if c & bit != 0 {
+                            continue;
+                        }
+                        let ((i0, j0, k0), (i1, j1, k1)) = (at(c), at(c | bit));
+                        let (a, b) = (values[index(i0, j0, k0)], values[index(i1, j1, k1)]);
+                        if (a < 0.0) != (b < 0.0) {
+                            sum += corner(i0, j0, k0).lerp(corner(i1, j1, k1), a / (a - b));
+                            count += 1.0;
+                        }
+                    }
+                }
+                if count > 0.0 {
+                    let p = sum / count;
+                    vertex[index(i, j, k)] = m.vertex(p / size - Vec3::Y, Vec3::ZERO, normal(p) * size);
+                }
+            }
+        }
+    }
+    // One quad around every edge of the grid that the surface crosses.
+    for j in 1..ny - 1 {
+        for k in 1..nz - 1 {
+            for i in 1..nx - 1 {
+                let here = values[index(i, j, k)] < 0.0;
+                let v = |dx: usize, dy: usize, dz: usize| vertex[index(i - dx, j - dy, k - dz)];
+                if here != (values[index(i + 1, j, k)] < 0.0) {
+                    m.quad(v(0, 0, 0), v(0, 1, 0), v(0, 1, 1), v(0, 0, 1));
+                }
+                if here != (values[index(i, j + 1, k)] < 0.0) {
+                    m.quad(v(0, 0, 0), v(1, 0, 0), v(1, 0, 1), v(0, 0, 1));
+                }
+                if here != (values[index(i, j, k + 1)] < 0.0) {
+                    m.quad(v(0, 0, 0), v(1, 0, 0), v(1, 1, 0), v(0, 1, 0));
+                }
+            }
+        }
+    }
+}
+
+/// The union of two bodies, with the seam filled over a width `k`.
+fn join(a: f32, b: f32, k: f32) -> f32 {
+    let h = (k - (a - b).abs()).max(0.0) / k;
+    a.min(b) - h * h * k * 0.25
+}
+
+/// A limb: a round bar from `a` to `b` whose radius goes from `ra` to `rb`.
+fn limb(p: Vec3, a: Vec3, b: Vec3, ra: f32, rb: f32) -> f32 {
+    let d = b - a;
+    let t = ((p - a).dot(d) / d.length_squared()).clamp(0.0, 1.0);
+    p.distance(a + d * t) - (ra + (rb - ra) * t)
+}
+
+fn ellipsoid(p: Vec3, centre: Vec3, radii: Vec3) -> f32 {
+    let q = (p - centre) / radii;
+    let k = q.length();
+    k * (k - 1.0) / (q / radii).length().max(1e-6)
+}
+
+fn slab(p: Vec3, centre: Vec3, half: Vec3) -> f32 {
+    ((p - centre).abs() - half).max_element()
+}
+
+/// How flat bodies are: depth over width.
+const FLAT: f32 = 0.76;
+
+/// A long gown with a belt, shoulders and sleeves. Hands meet at `hands`, in front of the chest.
+fn gowned(p: Vec3, elbow: Vec3, hands: Vec3) -> f32 {
+    let q = Vec3::new(p.x, p.y, p.z / FLAT);
+    let (r, angle) = (q.x.hypot(q.z), q.x.atan2(q.z));
+    // Folds start at the belt and deepen on the way down: narrow creases between broad rolls.
+    let low = smooth(4.5, 0.5, p.y);
+    let roll = (angle * 4.5 + 0.5 * (p.y * 1.3).sin()).sin().abs().sqrt();
+    let fine = (angle * 13.0 + p.y * 0.5).sin();
+    let radius = 0.40 + 0.44 * low + (0.20 * (roll - 0.7) + 0.030 * fine) * (0.12 + low);
+    let skirt = ((r - radius) * 0.7).max(p.y - 4.62);
+    // The chest, with cloth pulled from the shoulders to the belt.
+    let pull = 0.05 * ((p.y * 5.0 - p.x.abs() * 6.0).sin() * smooth(4.4, 5.0, p.y));
+    let chest = limb(q, Vec3::Y * 4.5, Vec3::Y * 5.85, 0.37, 0.50) + pull;
+    let mut d = join(skirt, chest, 0.12);
+    let s = Vec3::new(p.x.abs(), p.y, p.z);
+    let shoulder = Vec3::new(0.60, 6.05, 0.0);
+    d = join(d, limb(s, Vec3::new(0.0, 6.22, 0.0), shoulder, 0.30, 0.27), 0.25);
+    d = join(d, limb(s, shoulder, elbow, 0.27, 0.24), 0.10);
+    let arm = limb(s, elbow, hands, 0.25, 0.15);
+    // Wide sleeves hang from the forearm.
+    let middle = elbow.lerp(hands, 0.35);
+    let hang = limb(s, middle, middle - Vec3::Y * 1.25, 0.24, 0.10) + 0.025 * (p.y * 7.0 + s.x * 9.0).sin();
+    d = join(d, join(arm, hang, 0.30), 0.06);
+    // The belt.
+    d.min(join((r - 0.42).max((p.y - 4.6).abs() - 0.07), d, 0.02))
+}
+
+/// A veiled giant in a cloak, hands folded on the hilt of a sword that stands between the feet.
+fn giant(p: Vec3) -> f32 {
+    let mut d = gowned(p, Vec3::new(0.74, 4.95, 0.10), Vec3::new(0.06, 5.12, 0.52));
+    // The cloak hangs from the shoulders and stands open in front.
+    let q = Vec3::new(p.x, p.y, p.z / FLAT);
+    let angle = q.x.atan2(q.z);
+    let low = smooth(6.0, 0.0, p.y);
+    let slope = 0.52 * smooth(5.85, 6.75, p.y);
+    let fold = (angle * 9.0 + (p.y * 0.8).sin()).sin() * low.sqrt();
+    let radius = 0.76 + 0.10 * low - slope + 0.075 * fold;
+    let open = 0.75 + 0.40 * low;
+    let around = q.x.hypot(q.z);
+    let cloak = ((around - radius).abs() - 0.08).max((open - angle.abs()) * around).max(p.y - 6.7);
+    d = join(d, cloak * 0.7, 0.10);
+    // The veil over the head, falling onto the shoulders, and the hollow the face is in.
+    let veil = join(
+        ellipsoid(p, Vec3::new(0.0, 7.24, 0.02), Vec3::new(0.52, 0.68, 0.56)),
+        limb(q, Vec3::new(0.0, 6.9, -0.10), Vec3::new(0.0, 6.1, 0.0), 0.46, 0.62),
+        0.25,
+    );
+    let hollow = ellipsoid(p, Vec3::new(0.0, 7.14, 0.54), Vec3::new(0.34, 0.50, 0.38));
+    d = join(d, veil.max(-hollow), 0.10);
+    d = d.min(face((p - Vec3::new(0.0, 7.16, 0.10)) / 1.12) * 1.12);
+    // The sword.
+    let blade = slab(p, Vec3::new(0.0, 2.3, 0.66), Vec3::new(0.10 + 0.015 * p.y, 2.3, 0.05));
+    let guard = slab(p, Vec3::new(0.0, 4.62, 0.66), Vec3::new(0.55, 0.09, 0.07));
+    let pommel = ellipsoid(p, Vec3::new(0.0, 5.46, 0.62), Vec3::splat(0.13));
+    d.min(blade).min(guard).min(pommel)
+}
+
+/// Brow, nose and chin, no more.
+fn face(p: Vec3) -> f32 {
+    let mut d = ellipsoid(p, Vec3::ZERO, Vec3::new(0.27, 0.40, 0.30));
+    d = join(d, limb(p, Vec3::new(0.0, 0.08, 0.28), Vec3::new(0.0, -0.08, 0.34), 0.03, 0.05), 0.06);
+    let eye = ellipsoid(Vec3::new(p.x.abs(), p.y, p.z), Vec3::new(0.12, 0.06, 0.30), Vec3::new(0.09, 0.05, 0.08));
+    d.max(-eye)
+}
+
+/// A figure with its hands together. Faces +Z.
+fn praying(p: Vec3) -> f32 {
+    let d = gowned(p, Vec3::new(0.80, 4.95, 0.22), Vec3::new(0.05, 5.75, 0.66));
+    let head = Vec3::new(0.0, 7.22, 0.10);
+    let d = join(d, limb(p, Vec3::new(0.0, 6.2, 0.0), head, 0.20, 0.17), 0.15);
+    let hair = ellipsoid(p, head + Vec3::new(0.0, 0.08, -0.10), Vec3::new(0.38, 0.47, 0.40));
+    join(d, join(face(p - head), hair, 0.05), 0.05)
+}
+
+/// How a pair of wings is held, in the units of the body: the bone from the shoulder to the tip,
+/// and where the tips of the feathers that hang from it lie.
+struct Pinions {
+    bone: [(f32, f32); 4],
+    tips: [(f32, f32); 4],
+    feathers: usize,
+    /// How far behind the body they are, and how much further the middle is swept back.
+    back: f32,
+    sweep: f32,
+}
+
+const FOLDED: Pinions = Pinions {
+    bone: [(0.25, 5.4), (0.35, 8.9), (1.30, 9.4), (1.85, 7.6)],
+    tips: [(0.45, 2.6), (0.9, 0.2), (1.7, 1.4), (1.96, 5.4)],
+    feathers: 11,
+    back: 0.55,
+    sweep: 0.45,
+};
+
+/// The lower wings of a giant, drawn close around it.
+const MANTLED: Pinions = Pinions {
+    bone: [(0.30, 5.3), (0.45, 7.3), (0.98, 7.5), (1.20, 5.9)],
+    tips: [(0.34, 2.6), (0.50, 0.6), (1.06, 0.9), (1.25, 3.4)],
+    feathers: 13,
+    back: 0.42,
+    sweep: 0.18,
+};
+
+fn pinions(m: &mut Meshes, size: Vec3, wings: &Pinions, cuts: usize) {
+    for s in [-1.0, 1.0] {
+        // Long feathers behind, short ones over their roots.
+        for (layer, length) in [(0.0, 1.0), (1.0, 0.48)] {
+            for i in 0..wings.feathers {
+                let t = (i as f32 + 0.3) / wings.feathers as f32;
+                let (root, tip) = (bezier(wings.bone, t), bezier(wings.tips, t));
+                let tip = root.lerp(tip, length * (1.0 - 0.07 * (i % 2) as f32));
+                let side = (tip - root).perp().normalize_or(Vec2::X);
+                let wide = 2.0 / wings.feathers as f32;
+                feather(m, cuts, size, 1.0, |u, v| {
+                    let taper = (1.0 - v.powi(4)) * (0.55 + 0.45 * v.sqrt());
+                    let p = root.lerp(tip, v) + side * ((u - 0.5) * 2.0 * wide * taper);
+                    let z = -wings.back - wings.sweep * (t * PI).sin() + 0.12 * layer - 0.06 * t;
+                    (Vec3::new(s * p.x, p.y, z) / size - Vec3::Y).clamp(Vec3::NEG_ONE, Vec3::ONE)
+                });
+            }
+        }
+    }
+}
+
+/// An angel at rest with its wings folded behind it.
+fn angel(m: &mut Meshes) {
+    const SIZE: Vec3 = Vec3::new(2.0, 4.6, 1.2);
+    sculpt(m, SIZE, 1.15, [17, 33, 13], praying);
+    pinions(m, SIZE, &FOLDED, 5);
 }
 
 fn bezier(p: [(f32, f32); 4], t: f32) -> Vec2 {
@@ -155,17 +378,35 @@ fn bezier(p: [(f32, f32); 4], t: f32) -> Vec2 {
     ab.lerp(bc, t).lerp(bc.lerp(cd, t), t)
 }
 
+/// One of a crowd: few triangles, but still a body, a head and two wings.
+fn chorister(m: &mut Meshes, at: Vec3, size: Vec3, sides: usize) {
+    let place = |p: Vec3| at + p * size;
+    let robe = [(0.46, -1.0), (0.34, -0.45), (0.24, 0.10), (0.38, 0.38), (0.30, 0.47), (0.09, 0.53)];
+    tube(m, sides, &robe, |p| {
+        let fold = 1.0 + 0.16 * (p.z.atan2(p.x) * 4.0).cos() * smooth(0.3, -0.6, p.y);
+        place(Vec3::new(p.x * fold, p.y, p.z * fold * 0.8))
+    });
+    tube(m, 6, &[(0.08, 0.50), (0.15, 0.62), (0.13, 0.75), (0.0, 0.82)], |p| place(Vec3::new(p.x, p.y, p.z + 0.05)));
+    for s in [-1.0, 1.0] {
+        m.flat(&WING_OUTLINE.map(|(x, y)| place(Vec3::new(s * x, y, -0.45))), Vec3::Z);
+    }
+}
+
+/// A folded wing, seen from the front.
+const WING_OUTLINE: [(f32, f32); 7] =
+    [(0.12, 0.30), (0.36, -0.75), (0.62, -0.86), (0.80, -0.30), (0.90, 0.45), (0.72, 0.90), (0.34, 0.98)];
+
 /// The same outline in a dozen triangles. Only good from the front.
 fn distant_figure(m: &mut Meshes, at: Vec3, size: Vec3) {
     let place = |x: f32, y: f32, z: f32| at + Vec3::new(x, y, z) * size;
     for s in [-1.0, 1.0] {
         let out = Vec3::new(s * 0.6, 0.0, 1.0);
         m.flat(
-            &[place(0.0, -1.0, 0.4), place(s * 0.5, -1.0, 0.0), place(s * 0.28, 0.35, 0.0), place(0.0, 0.4, 0.3)],
+            &[place(0.0, -1.0, 0.4), place(s * 0.46, -1.0, 0.0), place(s * 0.34, 0.42, 0.0), place(0.0, 0.5, 0.3)],
             out,
         );
-        m.flat(&[place(0.0, 0.4, 0.3), place(s * 0.13, 0.5, 0.0), place(0.0, 0.7, 0.1)], out);
-        let wing = [(0.18, 0.3), (0.52, -0.9), (0.84, 0.0), (0.66, 0.8), (0.24, 1.0)];
+        m.flat(&[place(0.0, 0.48, 0.3), place(s * 0.16, 0.62, 0.0), place(0.0, 0.82, 0.1)], out);
+        let wing = [(0.14, 0.30), (0.52, -0.84), (0.86, 0.10), (0.72, 0.90), (0.34, 0.98)];
         m.flat(&wing.map(|(x, y)| place(s * x, y, -0.45)), Vec3::Z);
     }
 }
@@ -230,74 +471,11 @@ fn rose(m: &mut Meshes, count: usize, sides: usize) {
     }
 }
 
-/// A veiled giant in a long robe and a longer cloak, hands folded on a measuring rod. Wings are
-/// separate pieces.
-fn colossus(m: &mut Meshes, sides: usize, rings: usize) {
-    let out = |p: Vec3| Vec3::new(p.x, 0.0, p.z);
-    // The robe, in narrow creases between broad rolls of cloth that gather at the waist.
-    sheet(
-        m,
-        sides,
-        rings,
-        |u, v| {
-            let y = -1.0 + v * 1.76;
-            let a = u * TAU;
-            let low = smooth(0.25, -0.9, y);
-            let fold =
-                (a * 5.5 + 0.7 * (y * 2.6).sin()).sin().abs().powf(0.6) * (0.55 + 0.45 * (a * 3.0 + 0.5).sin().abs());
-            let body = 0.58 + 0.22 * smooth(-0.1, -1.0, y) + 0.08 * smooth(0.0, 0.4, y) - 0.46 * smooth(0.52, 0.76, y);
-            let r = body * (1.0 + 0.30 * (fold - 0.45) * (0.15 + low));
-            Vec3::new(a.cos() * r, y, a.sin() * r * 0.85 + 0.06)
-        },
-        out,
-    );
-    // The cloak hangs from the shoulders to the ground and stands open in front.
-    sheet(
-        m,
-        sides,
-        rings / 2,
-        |u, v| {
-            let y = 0.74 - 1.74 * v;
-            let open = 0.30 + 0.42 * v;
-            let a = PI * 0.5 + open + u * (TAU - 2.0 * open);
-            let shoulder = 0.24 + 0.58 * smooth(0.74, 0.50, y).sqrt();
-            let r = (shoulder - 0.06 * smooth(0.40, 0.0, y) + 0.17 * smooth(0.0, -1.0, y))
-                * (1.0 + 0.085 * (a * 10.0).sin() * v.sqrt());
-            Vec3::new(a.cos() * r, y, a.sin() * r * 0.78)
-        },
-        out,
-    );
-    // The head is bowed a little. The shader leaves the face in shadow.
-    let head = [(0.16, 0.62), (0.22, 0.69), (0.32, 0.75), (0.36, 0.83), (0.32, 0.90), (0.20, 0.95), (0.0, 0.97)];
-    tube(m, (sides / 3).max(8), &head, |p| Vec3::new(p.x, p.y, p.z * 1.1 + 0.10 - 0.08 * smooth(0.95, 0.7, p.y)));
-    // The veil falls from it onto the shoulders.
-    sheet(
-        m,
-        (sides / 3).max(8),
-        6,
-        |u, v| {
-            let a = PI * (0.88 + 1.24 * u);
-            let r = 0.385 + 0.36 * v.powi(3);
-            Vec3::new(a.cos() * r, 0.90 - 0.34 * v, a.sin() * r * 0.85 + 0.05)
-        },
-        out,
-    );
-    // Folded arms: wide sleeves that run into each other behind the rod, and hang at the elbows.
-    sheet(
-        m,
-        (sides / 4).max(6),
-        (sides / 4).max(6),
-        |u, v| {
-            let (x, a) = (v * 2.0 - 1.0, u * TAU);
-            let elbow = smooth(0.35, 0.95, x.abs());
-            let high = 0.055 + 0.045 * elbow;
-            let y = 0.30 - 0.10 * elbow + 0.02 * (x * PI).cos() + a.sin() * high;
-            let z = 0.14 + 0.40 * (1.0 - 0.9 * x * x).sqrt() + a.cos() * 0.13;
-            Vec3::new(x * 0.72, y, z)
-        },
-        |p| Vec3::new(0.0, p.y - 0.28 + 0.10 * smooth(0.25, 0.68, p.x.abs()), (p.z - 0.45) * 0.3),
-    );
-    tube(m, 8, &[(0.035, -0.98), (0.035, 0.42), (0.0, 0.44)], |p| Vec3::new(p.x, p.y, p.z + 0.76));
+/// A giant with its lower wings. The raised ones are pieces of their own.
+fn colossus(m: &mut Meshes, cuts: [usize; 3], feather: usize) {
+    const SIZE: Vec3 = Vec3::new(1.28, 4.0, 0.77);
+    sculpt(m, SIZE, 1.0, cuts, giant);
+    pinions(m, SIZE, &MANTLED, feather);
 }
 
 /// One raised wing in the XY plane. The shoulder is at the lower left; the tip is at the upper
@@ -319,13 +497,13 @@ fn wing(m: &mut Meshes, cuts: usize) {
             let way = Vec2::new(turn.cos(), turn.sin());
             let reach = (80.0 + 190.0 * (t * PI * 0.9).sin().max(0.0) * (1.0 - 0.45 * t)).min(260.0) * length;
             let side = way.perp();
-            let z = -0.75 + layer as f32 * 0.55 + 0.35 * (i % 2) as f32;
-            plate(m, 1, cuts, 0.05, |u, v| {
+            let z = -0.75 + layer as f32 * 0.55 + 0.40 * t;
+            feather(m, cuts, Vec3::new(75.0, 240.0, 10.0), 0.25, |u, v| {
                 let taper = (1.0 - v.powi(4)).max(0.02) * (0.7 + 0.5 * v).min(1.0);
                 let bend = Vec2::new(0.0, 26.0 * v * v * t);
                 let p = root + way * (v * reach) + bend + side * ((u - 0.5) * 2.0 * width * taper);
                 let p = p.clamp(Vec2::ZERO, SIZE);
-                scale(p, (z + 0.12 * (u - 0.5)).clamp(-0.95, 0.95))
+                scale(p, z)
             });
         }
     }
@@ -359,12 +537,13 @@ fn round(t: f32) -> Vec2 {
     Vec2::new(a.cos() * 0.74, 0.10 + 0.74 * a.sin())
 }
 
-/// A wall one bay wide with an arch cut through it, down to the floor.
-fn opening(m: &mut Meshes, cuts: usize, curve: fn(f32) -> Vec2) {
+/// A wall one bay wide with an arch cut through it, down to the floor. Something always stands on
+/// it, so it has no top. `faces` says which sides can ever be seen: 1 for the front, -1 for the back.
+fn opening(m: &mut Meshes, cuts: usize, curve: fn(f32) -> Vec2, faces: &[f32]) {
     let n = cuts * 2;
     let edge: Vec<Vec2> = (0..=n).map(|i| curve(i as f32 / n as f32)).collect();
     let (left, right) = (edge[0], edge[n]);
-    for z in [-1.0, 1.0] {
+    for &z in faces {
         let at = |x: f32, y: f32| Vec3::new(x, y, z);
         m.flat(&[at(-1.0, -1.0), at(left.x, -1.0), at(left.x, left.y), at(-1.0, left.y)], Vec3::Z * z);
         m.flat(&[at(1.0, -1.0), at(right.x, -1.0), at(right.x, right.y), at(1.0, right.y)], Vec3::Z * z);
@@ -374,7 +553,8 @@ fn opening(m: &mut Meshes, cuts: usize, curve: fn(f32) -> Vec2) {
             let top = |i: usize| i as f32 / n as f32 * 2.0 - 1.0;
             m.flat(&[at(e[0].x, e[0].y), at(e[1].x, e[1].y), at(top(i + 1), 1.0), at(top(i), 1.0)], Vec3::Z * z);
         }
-        let (x, inner) = (z, if z < 0.0 { left } else { right });
+    }
+    for (x, inner) in [(-1.0, left), (1.0, right)] {
         m.flat(
             &[
                 Vec3::new(inner.x, -1.0, -1.0),
@@ -397,10 +577,6 @@ fn opening(m: &mut Meshes, cuts: usize, curve: fn(f32) -> Vec2) {
             inward,
         );
     }
-    m.flat(
-        &[Vec3::new(-1.0, 1.0, -1.0), Vec3::new(-1.0, 1.0, 1.0), Vec3::new(1.0, 1.0, 1.0), Vec3::new(1.0, 1.0, -1.0)],
-        Vec3::Y,
-    );
 }
 
 /// Steps rising towards +X over a solid underside. With a single step, a ramp.

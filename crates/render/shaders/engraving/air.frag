@@ -73,12 +73,13 @@ void main() {
     float away = acos(clamp(dot(dir, source), -1.0, 1.0));
     float around = atan(dot(dir, cross(side, source)), dot(dir, side));
     float ray1 = hand2(vec2(around * 9.0, 1.0)).x + hand2(vec2(around * 31.0, 5.0)).x * 0.7;
-    float heart = exp(-away * 3.4) * (1.0 + ray1 * 1.1);
+    // From outside the wall already carries the glow, and more would drown the arch.
+    float heart = outside ? exp(-away * 3.4) * (1.0 + ray1 * 1.1) : exp(-away * 2.8) * (1.0 + ray1 * 1.9);
 
     bool sky = depth <= 0.0;
     float end = F.height + dir.y * min(dist, 9000.0);
     float powered = powerAt(min(end, F.height * 0.35 + end * 0.65));
-    float airLight = mix(0.46, 0.80 + 0.5 * heart, powered);
+    float airLight = mix(mix(0.22, 0.74, smoothstep(-1400.0, -100.0, end)), 0.86 + 0.5 * heart, powered);
     // Nothing is out there: a ray that leaves through the gate, or starts outside, meets the void.
     bool gone = outside;
     if (!outside && dir.x > 1e-4) gone = F.height + dir.y * F.inward / dir.x < 560.0 && dist * dir.x > F.inward;
@@ -98,7 +99,7 @@ void main() {
         }
     } else {
         light *= mix(1.0, occlusionAt(at, depth), 0.85);
-        float fade = gone ? 1.0 : exp(-dist / mix(1700.0, 4200.0, powered));
+        float fade = gone ? 1.0 : exp(-pow(dist / mix(1100.0, 2400.0, powered), 1.5));
         light = mix(airLight, light, fade);
         veil = (1.0 - fade) * powered;
         light += heart * (1.0 - exp(-dist / 1500.0)) * 0.8 * powered;
@@ -134,13 +135,17 @@ void main() {
     // only its outer half is left, then that goes too.
     float reach = F.near / max(before, 1e-9);
     float outer = before > depth * 1.02 ? 1.0 : smoothstep(700.0, 150.0, reach);
-    float contour = smoothstep(0.03, 0.09, step) * outer;
+    float contour = smoothstep(0.015, 0.045, step * max(abs(dot(n, dir)), 0.1)) * outer;
     contour = max(contour, 0.8 * smoothstep(0.15, 0.5, crease) * smoothstep(1.1, 0.75, light) * smoothstep(3000.0, 300.0, reach));
     contour *= exp(-reach / 4200.0) * (1.0 - glare);
+    if (outside) contour *= smoothstep(1.3, 0.9, light);
     // Where a near thing crosses a dark one, a sliver of paper keeps them apart.
     float halo = smoothstep(1.12, 1.5, hidden / max(depth, 1e-9)) * (1.0 - contour) * exp(-reach / 2500.0);
 
-    float dark = clamp(1.0 - light, 0.0, 1.0);
+    // Engravers work in few tones: lights are left bare, and darks are closed up.
+    light = clamp(light, 0.0, 1.0);
+    light = mix(light, light * light * (3.0 - 2.0 * light), 0.7);
+    float dark = 1.0 - light;
     dark *= 1.0 - 0.9 * halo;
     float one = inked(first, dark * (0.86 + 0.16 * dark));
     float two = inked(second, clamp((dark - 0.42) * 1.6, 0.0, 0.84));

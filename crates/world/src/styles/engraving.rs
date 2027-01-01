@@ -284,7 +284,7 @@ fn arcade(f: &mut Frame, w: &Wall, tier: u8) {
             if !high && w.theme(5) == 0 {
                 // One giant alone in the dark.
                 f.block(Rock, [0.0, -H + 15.0, -44.0], [36.0, 15.0, 26.0]);
-                f.put(COLOSSUS, Figure, [0.0, 42.0, -46.0], [44.0, 105.0, 27.0]);
+                f.put(COLOSSUS, Figure, [0.0, 42.0, -46.0], [54.0, 105.0, 27.0]);
                 for (s, rot) in [(1.0, Quat::IDENTITY), (-1.0, ABOUT)] {
                     f.put_rot(WING, Feather, [s * 34.0, 92.0, -66.0], [32.0, 128.0, 5.0], rot);
                 }
@@ -453,7 +453,7 @@ fn nave(f: &mut Frame, cell: IVec3, tier: u8) {
     }
     if has_giants(cell) && cell.z == 0 {
         if cell.y == 0 {
-            giants(f, tier);
+            giants(f, tier, g > city::BAY);
         }
         if cell.y < 0 {
             pier(f, cell, tier);
@@ -541,9 +541,9 @@ fn walkway(f: &mut Frame, side: f32, open_behind: bool, tier: u8) {
     }
 }
 
-/// Two giants stand either side of the street, facing the gate. Their wings meet over it and carry
-/// the vault.
-fn giants(f: &mut Frame, tier: u8) {
+/// Two giants stand either side of the street, facing the gate. Their upper wings meet over it and
+/// carry the vault, except at the gate itself, where nothing may hide the arch.
+fn giants(f: &mut Frame, tier: u8, raised: bool) {
     let foot = -H + 24.0;
     for s in [-1.0, 1.0] {
         let z = s * COLUMN_Z;
@@ -551,8 +551,11 @@ fn giants(f: &mut Frame, tier: u8) {
             0 => {
                 f.block(Rock, [0.0, foot - 12.0, z], [62.0, 12.0, 54.0]);
                 f.block(Ashlar, [0.0, foot - 1.0, z], [67.0, 3.0, 59.0]);
-                f.put_rot(COLOSSUS, Figure, [4.0, foot + 284.0, z], [70.0, 284.0, 54.0], ALONG_NAVE);
+                f.put_rot(COLOSSUS, Figure, [4.0, foot + 284.0, z], [90.0, 284.0, 54.0], ALONG_NAVE);
                 f.put_rot(Shape::COLUMN, Light, [-22.0, foot + 522.0, z], [58.0, 2.5, 58.0], LYING);
+                if !raised {
+                    continue;
+                }
                 for (side, rot) in [(-1.0, ALONG_NAVE), (1.0, ALONG_NAVE * ABOUT)] {
                     // Where two wings meet, one passes just behind the other.
                     let x = -34.0 - 7.0 * s;

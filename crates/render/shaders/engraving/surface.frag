@@ -49,6 +49,18 @@ float bond(vec2 uv, float size, float pixel, float width, out float stone, out v
     return 1.0 - smoothstep(width - 0.5, width + 0.5, min(edge.x, edge.y));
 }
 
+// The finest line spacing is a power of two of this, in metres.
+const float UNIT = 185.0 / 4096.0;
+
+// Closeness to the nearest line along `way`, and to the nearest of those that cross it. `dx` and
+// `dy` are how `way` changes from pixel to pixel.
+vec2 cross2(vec2 way, vec2 dx, vec2 dy) {
+    const mat2 SLANT = mat2(0.62, 0.78, -0.78, 0.62);
+    vec2 slanted = SLANT * way;
+    vec2 steps = vec2(length(vec2(dx.y, dy.y)), length(vec2((SLANT * dx).y, (SLANT * dy).y)));
+    return vec2(cut(way.y, way.x, steps.x, UNIT), cut(slanted.y, slanted.x, steps.y, UNIT));
+}
+
 void main() {
     uint shape = inTag & 0xffu;
     uint material = (inTag >> 8) & 0xffu;
@@ -79,18 +91,24 @@ void main() {
         way = a.z > 0.9 ? vec2(0.0, length(c)) : vec2(c.x, inLocal.z);
     }
     if (!flatFace && (material == FIGURE || shape == WING)) way.x = (inLocal.x + inLocal.z) * 0.7;
-    if (shape == COLOSSUS && inLocal.z > 0.0) {
-        // The cloak is cut across; the veil, and the robe the cloak opens on, along the fall of
-        // the cloth.
-        vec2 at = inLocal.xy / inHalf.xy;
-        bool robe = abs(at.x) < 0.24 + 0.18 * (0.74 - at.y) && at.y < 0.14;
-        veilHem = at.y - 0.55 - 0.20 * at.x * at.x;
-        if (robe || veilHem > 0.0) way = vec2(inLocal.y, inLocal.x);
+    if (shape == COLOSSUS) {
+        // The cloak is cut across; the veil, and the gown where the cloak is open, along the fall
+        // of the cloth. In the proportions of `giant` in crates/render/src/styles/engraving.rs.
+        vec2 at = inLocal.xy / inHalf.xy * vec2(1.28, 1.0);
+        float turn = abs(atan(at.x, inLocal.z / inHalf.z));
+        veilHem = at.y - 0.56 + 0.10 * at.x * at.x;
+        bool gown = at.y < 0.14 && inLocal.z > 0.0 && turn < 1.05 - 0.35 * smoothstep(-1.0, 0.5, at.y);
+        if (gown || veilHem > 0.0) way = vec2(inLocal.y, inLocal.x);
     }
-    if (shape == ANGEL && inLocal.z < -0.3 * inHalf.z) {
+    bool folded = (shape == ANGEL && inLocal.z < -0.3 * inHalf.z) || (shape == COLOSSUS && inLocal.z < -0.5 * inHalf.z);
+    if (folded) {
+        // Feathers hang in a fan from above the shoulder.
+        veilHem = 1.0;
         vec2 c = vec2(abs(inLocal.x), inLocal.y) - inHalf.xy * vec2(0.1, 1.3);
         way = vec2(length(c), atan(c.x, -c.y) * inHalf.y);
     }
+    // Below the belt, along the folds of the gown.
+    if (shape == ANGEL && !folded && inLocal.y < 0.0) way = vec2(inLocal.y, atan(inLocal.x, inLocal.z) * inHalf.x * 0.5);
     if (shape == WING) {
         // Feathers fan out from the shoulder.
         vec2 c = inLocal.xy + inHalf.xy * vec2(1.0, 1.25);
@@ -100,6 +118,9 @@ void main() {
     // ---- Light ----
     float ndl = dot(N, F.sun);
     float sun = smoothstep(0.02, 0.15, ndl) * sunlit(inPos, N);
+    // Walls are either lit or not. Bodies and feathers are modelled.
+    bool figure = material == FIGURE || material == FEATHER;
+    if (figure) sun *= sat(0.30 + 1.1 * ndl);
     // What arrives without the sun: from the heart of the city, which is always west, and a
     // little from above.
     float powered = powerAt(height);
@@ -110,18 +131,21 @@ void main() {
     ambient *= mix(0.14, 1.0, inside);
     sun *= inside;
     // The northern side catches what bounces off the street; the southern side turns away from it.
-    ambient *= 1.0 + 0.30 * N.z;
+    ambient *= 1.0 + 0.45 * N.z;
     // Recesses swallow light: the deeper behind the face of the nave's walls, the blacker.
     float face = height < 1110.0 ? 277.5 : (height < 2590.0 ? 462.5 : 647.5);
     float recess = sat((abs(inPos.z + F.across) - face) / RECESS) * inside;
-    bool figure = material == FIGURE || material == FEATHER;
     ambient *= mix(1.0, figure ? 0.9 : 0.05, sqrt(recess));
     // Figures are cut out of the dark: paler than whatever stands behind them.
     if (figure) ambient = ambient * (1.25 + 0.55 * N.z) + 0.10;
     if (shape == COLOSSUS) {
-        ambient *= 0.72 + 1.0 * N.z;
-        vec2 oval = (inLocal.xy / inHalf.xy - vec2(0.0, 0.81)) / vec2(0.23, 0.085);
-        if (inLocal.z > 0.0) ambient *= mix(0.08, 1.0, smoothstep(0.85, 1.05, length(oval)));
+        // They stand between the gate and the light: dark from the one side, bright from the other.
+        // Light creeps around the edges of them.
+        float edge = 1.0 - abs(N.x);
+        ambient = 0.10 + 0.34 * edge * edge + 0.60 * sat(-N.x) + 0.10 * N.y + 0.08 * N.z;
+        // The face is set back into the veil, in the dark.
+        vec2 oval = (inLocal.xy / inHalf.xy - vec2(0.0, 0.79)) / vec2(0.27, 0.12);
+        if (inLocal.z > 0.0 && inLocal.z < 0.60 * inHalf.z) ambient *= mix(0.25, 1.0, smoothstep(0.9, 1.0, length(oval)));
     }
     float light = mix(ambient, 1.0, sun * 0.94);
 
@@ -173,9 +197,9 @@ void main() {
     }
     if (shape == CHOIR) {
         // Too small for hatching: pale bodies, dark wings.
-        float size = inHalf.x / 3.0 / max(pixel, 1e-4);
+        float wide = inHalf.x / 3.0 / max(pixel, 1e-4);
         float plain = inLocal.z > -0.3 * inHalf.z ? 0.86 : 0.42;
-        light = mix(max(light, plain * sat(light * 2.6)), light, smoothstep(18.0, 60.0, size));
+        light = mix(max(light, plain * sat(light * 2.6)), light, smoothstep(18.0, 60.0, wide));
     }
     if (material == IRON) light *= 0.62;
     if (material == TIMBER) light = light * 1.5 + 0.13;
@@ -187,16 +211,44 @@ void main() {
     }
 
     // ---- Lines ----
+    // A thing with room for only a few lines gives up its own: from there on everything is cut by
+    // the same long level strokes, which run on from one piece to the next.
+    float size = min(inHalf.x, inHalf.y);
+    if (shape == CHOIR) size = inHalf.x / 6.0;
+    if (shape == ROSE) size = 12.0;
+    float own = smoothstep(3.0, 7.0, size * F.size.y / (2.0 * F.tanY * dist * lineGap()));
+    vec3 city = vec3(inward, height, F.across + inPos.z);
+    vec2 stroke = abs(N.y) > 0.75 ? city.xz : vec2(city.x + city.z, city.y);
     way += seed * 3.0;
-    vec2 slanted = vec2(way.x * 0.62 - way.y * 0.78, way.x * 0.78 + way.y * 0.62);
-    float unit = 185.0 / 4096.0;
-    float first = cut(way.y, way.x, stepOf(way.y), unit);
-    float second = cut(slanted.y, slanted.x, stepOf(slanted.y), unit);
+    vec2 ownX = dFdx(way), ownY = dFdy(way), strokeX = dFdx(stroke), strokeY = dFdy(stroke);
+    vec2 lines = vec2(0.0);
+    if (own > 0.0) lines = cross2(way, ownX, ownY) - (1.0 - own);
+    if (own < 1.0) lines = max(lines, cross2(stroke, strokeX, strokeY) - own);
+    float first = lines.x, second = lines.y;
     light = clamp(light, 0.0, 1.5) * (1.0 - joints);
     first = mix(first, 1.0, joints);
 
     float red = material == JASPER ? 1.0 : 0.0;
-    if (material == LIGHT) { light = 1.5; first = second = 0.0; }
+    if (folded || shape == WING) {
+        // Each feather is light along one side and dark along the other.
+        vec2 tilt = normalize(inLocalNormal).xy;
+        light = min(light, 1.0) * (0.70 + 0.55 * dot(tilt, vec2(0.8, 0.6)));
+        // That roundness is only painted on. The last pass must not draw a crease at every feather.
+        vec3 flatN = cross(dFdx(inPos), dFdy(inPos));
+        N = dot(flatN, flatN) > 1e-12 ? normalize(flatN) * (dot(flatN, V) < 0.0 ? -1.0 : 1.0) : N;
+    }
+    if (material == LIGHT) {
+        // A halo: bare paper from the front. From behind it would hide the giant's head, so the
+        // back shows that instead, with rays around it.
+        vec2 disc = vec2(inLocal.z, inLocal.x) / inHalf.xz;
+        float veil = 1.0 - smoothstep(0.98, 1.02, length(vec2(disc.x / 0.62, max(disc.y + 0.22, 0.0) / 0.84)));
+        float radius = length(disc);
+        vec2 strokes = veil > 0.5 ? vec2(disc.y, disc.x) : vec2(radius, atan(disc.y, disc.x));
+        strokes *= inHalf.x;
+        light = N.x > 0.5 ? 1.5 : mix(0.95 - 0.7 * smoothstep(0.90, 0.94, radius), 0.45, veil);
+        first = max(cut(strokes.y, strokes.x, stepOf(strokes.y), UNIT), 0.0);
+        second = 0.0;
+    }
     outColor = vec4(light, max(first, 0.0), max(second, 0.0), red);
     outNormal = vec4(N * 0.5 + 0.5, 1.0);
 }
