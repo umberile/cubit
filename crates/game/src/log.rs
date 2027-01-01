@@ -3,7 +3,7 @@
 //! It is made to be sent to somebody, so nothing personal may ever go into it: no user or computer
 //! names, and no folders. Whoever adds a line has to keep it that way.
 
-use cubit_render::{Hardware, Stats, STAGES};
+use cubit_render::{Hardware, Sifted, Stats, STAGES};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::PathBuf;
@@ -76,6 +76,10 @@ pub struct Tally {
     gpu: f32,
     shadows: usize,
     stages: [f32; STAGES.len()],
+    /// Triangles of the city in view, and what hiding left of them, in the frames that did hide.
+    city: f64,
+    left: [f64; 3],
+    hid: u32,
     last: Stats,
 }
 
@@ -88,7 +92,19 @@ impl Tally {
         for (sum, s) in self.stages.iter_mut().zip(stats.stages) {
             *sum += s;
         }
+        if let Some(Sifted { triangles, hidden, wall_triangles, .. }) = stats.sifted {
+            self.hid += 1;
+            self.city += stats.city as f64;
+            for (sum, s) in self.left.iter_mut().zip([triangles, hidden, wall_triangles]) {
+                *sum += s as f64;
+            }
+        }
         self.last = *stats;
+    }
+
+    /// Milliseconds the GPU needed for a frame.
+    pub fn gpu(&self) -> f32 {
+        self.gpu / self.frames.len().max(1) as f32
     }
 
     pub fn describe(&self) -> String {
@@ -101,8 +117,19 @@ impl Tally {
         let slowest = &sorted[sorted.len() - sorted.len().div_ceil(100)..];
         let low = slowest.iter().sum::<f32>() / slowest.len() as f32;
         let stages: Vec<_> = STAGES.iter().zip(self.stages).map(|(name, s)| format!("{name} {:.2}", s / n)).collect();
+        let hid = self.hid.max(1) as f64;
+        let [triangles, hidden, walls] = self.left.map(|s| s / hid);
+        let hiding = match self.hid {
+            0 => String::new(),
+            _ => format!(
+                " | city {:.2}M of {:.2}M triangles, {hidden:.0} pieces hidden, walls {:.2}M",
+                triangles / 1e6,
+                self.city / hid / 1e6,
+                walls / 1e6
+            ),
+        };
         format!(
-            "{:.1} fps, slowest 1% {:.1} fps, longest frame {:.1} ms | GPU {:.2} ms ({}) | CPU {:.2} ms | {} pieces, {:.1}M triangles, {} draws, {:.2} shadow maps",
+            "{:.1} fps, slowest 1% {:.1} fps, longest frame {:.1} ms | GPU {:.2} ms ({}) | CPU {:.2} ms | {} pieces, {:.1}M triangles, {} draws, {:.2} shadow maps{hiding}",
             1000.0 * n / self.frames.iter().sum::<f32>(),
             1000.0 / low,
             sorted.last().unwrap(),

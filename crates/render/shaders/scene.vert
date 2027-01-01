@@ -12,10 +12,21 @@ layout(location = 5) flat out uint outTag;
 
 vec3 rotate(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
 
+// The walls are drawn twice when what is behind them is hidden, and have to come out the same.
+invariant gl_Position;
+
 void main() {
     Vertex v = F.vertices.at[gl_VertexIndex];
-    Instance inst = F.instances.at[gl_InstanceIndex];
-    Draw draw = F.draws.at[gl_DrawID + uint(push.params.y)];
+    uint number = gl_DrawID + uint(push.params.y), who = gl_InstanceIndex;
+    Draw draw;
+    if (push.params.z > 0.5) {
+        Batch batch = F.batches.at[number];
+        draw = Draw(batch.origin, batch.radius);
+        who = F.visible.at[who];
+    } else {
+        draw = F.draws.at[number];
+    }
+    Instance inst = F.instances.at[who];
     vec3 centre = draw.origin + inst.pos;
 
     // Near the limit of its tier a piece sinks into whatever it is attached to, so detail

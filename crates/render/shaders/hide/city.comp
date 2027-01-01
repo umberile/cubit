@@ -1,0 +1,29 @@
+#version 460
+#include "hide/sift.glsl"
+
+// Leaves out whatever is behind a wall.
+
+// For blocks of 2x2 pixels, then 4x4 and so on: the depth of the farthest wall in it. Depth is
+// reversed, so farther is less, and where there is no wall it is 0.
+layout(set = 0, binding = 3) uniform sampler2D farthest;
+
+bool skips(Seen piece) {
+    if (piece.close) return false;
+    // All pixels it can touch, and one more on every side.
+    ivec2 last = ivec2(F.size) - 1;
+    ivec2 low = ivec2(clamp(floor(piece.low) - 1.0, vec2(0), vec2(last)));
+    ivec2 high = ivec2(clamp(floor(piece.high) + 1.0, vec2(0), vec2(last)));
+    // The finest level where they lie in at most 2x2 blocks. Level 0 has blocks of 2 pixels, hence
+    // one shift more than the level.
+    ivec2 span = high - low;
+    int shift = max(findMSB(max(span.x, span.y)), 1);
+    if (any(greaterThan((high >> shift) - (low >> shift), ivec2(1)))) shift++;
+    ivec2 a = low >> shift, b = high >> shift;
+    int level = shift - 1;
+    float wall = min(
+        min(texelFetch(farthest, a, level).r, texelFetch(farthest, b, level).r),
+        min(texelFetch(farthest, ivec2(a.x, b.y), level).r, texelFetch(farthest, ivec2(b.x, a.y), level).r));
+    return piece.nearest * push.margin < wall;
+}
+
+void main() { sift(false); }

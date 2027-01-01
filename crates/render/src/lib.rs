@@ -1,9 +1,10 @@
 //! Draws the city. The game hands over chunks of pieces and a point of view; everything else
 //! about graphics stays in here.
 //!
-//! A frame: shadows -> scene (4x MSAA, HDR) -> glass -> ambient occlusion -> bloom -> air -> the page over it.
+//! A frame: shadows -> hiding, if it is on -> scene (4x MSAA, HDR) -> glass -> ambient occlusion -> bloom -> air -> the page over it.
 //! Styles without a sun or glass skip those steps.
 
+mod cull;
 mod gpu;
 mod hands;
 mod meshes;
@@ -15,6 +16,7 @@ mod shadows;
 mod styles;
 mod targets;
 
+pub use cull::Sifted;
 pub use hands::{HandPose, Hands, SEAMS};
 pub use meshes::{solid_shapes, Corner};
 
@@ -25,6 +27,7 @@ use ash::vk;
 use bytemuck::{Pod, Zeroable};
 use cubit_world::{ChunkGeometry, ChunkId, Shape, Style, TIERS};
 use glam::{DVec3, Mat3, Mat4, Vec3};
+use cull::{Cut, Hiding, With};
 use gpu::{vk_err, whole, Buffer, Gpu, Image};
 use gpu_allocator::MemoryLocation;
 use hands::{HandModel, HandVertex};
@@ -91,13 +94,17 @@ pub struct View {
 }
 
 /// What the stages timed in `Stats` are.
-pub const STAGES: [&str; 4] = ["shadows", "city", "occlusion and glow", "ink and air"];
+pub const STAGES: [&str; 5] = ["shadows", "hiding", "city", "occlusion and glow", "ink and air"];
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Stats {
     pub draws: usize,
     pub pieces: usize,
     pub triangles: usize,
+    /// How many of these triangles are not for shadows, before anything is hidden.
+    pub city: usize,
+    /// What was left of them in a recent frame. `None` if nothing was hidden.
+    pub sifted: Option<Sifted>,
     /// How many shadow maps had to be drawn again.
     pub shadows: usize,
     /// Time the GPU spent on a recent frame, in milliseconds. Zero if it cannot tell.
@@ -153,6 +160,8 @@ struct FrameData {
     lamp_proj: [f32; 16],
     /// Keeps the size a multiple of eight, too.
     phase: [f32; 3],
+    batches: u64,
+    visible: u64,
 }
 
 #[repr(C)]
@@ -197,6 +206,8 @@ type DrawRange = Range<u32>;
 struct DrawList {
     opaque: DrawRange,
     glass: DrawRange,
+    /// The same two in batches, if hiding is on. Then these are drawn.
+    cut: Option<Cut>,
     /// The shadow maps to draw again.
     shadows: Vec<(usize, DrawRange)>,
 }
@@ -242,6 +253,9 @@ pub struct Renderer {
     targets: Option<Targets>,
     pipelines: Pipelines,
     output: Option<Output>,
+    /// Made when it is first switched on.
+    hiding: Option<Hiding>,
+    hides: bool,
     frames: Vec<Frame>,
     count: u64,
     vertices: Option<Buffer>,
@@ -269,6 +283,7 @@ pub struct Renderer {
     stale: bool,
     warned_full: bool,
     warned_draws: bool,
+    crowded: bool,
     timing: Stats,
     /// How long it took to hand over the last frame, which some drivers use for waiting.
     showing: f32,
@@ -370,6 +385,8 @@ impl Renderer {
             targets: None,
             pipelines,
             output: Some(output),
+            hiding: None,
+            hides: false,
             frames,
             count: 0,
             vertices: Some(vertices),
@@ -393,6 +410,7 @@ impl Renderer {
             stale: true,
             warned_full: false,
             warned_draws: false,
+            crowded: false,
             timing: Stats::default(),
             showing: 0.0,
             stats: Stats::default(),
@@ -422,6 +440,23 @@ impl Renderer {
         self.share = share;
     }
 
+    /// Whether to leave out what is behind walls. It changes how long a picture takes, and never what
+    /// is in it. If the graphics card cannot do it, this says why, and it stays off.
+    pub fn set_hiding(&mut self, on: bool) -> Fallible<()> {
+        if on && self.hiding.is_none() {
+            self.hiding = Some(Hiding::new(&mut self.gpu, &self.pipelines)?);
+        }
+        self.stale |= self.hides != on;
+        self.hides = on;
+        Ok(())
+    }
+
+    /// Whether it is on. Frames with more in view than it has room for hide nothing even so, and
+    /// have no `Stats::sifted`.
+    pub fn is_hiding(&self) -> bool {
+        self.hides
+    }
+
     /// The size of the window, and how pictures reach the screen.
     pub fn screen(&self) -> (u32, u32, String) {
         let Some(output) = &self.output else { return (0, 0, String::new()) };
@@ -444,7 +479,12 @@ impl Renderer {
 
     /// True if some of the city had to be left out for lack of room.
     pub fn is_full(&self) -> bool {
-        self.warned_full
+        self.warned_full || self.warned_draws
+    }
+
+    /// True if there was once more in view than hiding has room for. Those frames hide nothing.
+    pub fn is_crowded(&self) -> bool {
+        self.crowded
     }
 
     /// True once everything handed over has reached the GPU.
@@ -533,6 +573,7 @@ impl Renderer {
                     self.timing.stages = std::array::from_fn(|i| ms(ticks[i], ticks[i + 1]));
                 }
             }
+            self.timing.sifted = self.hiding.as_mut().filter(|_| self.hides).and_then(|h| h.result(slot));
 
             let mut index = 0;
             if let Some(Output::Window(w)) = &self.output {
@@ -615,6 +656,8 @@ impl Renderer {
     /// The last offscreen frame as tightly packed RGBA. `None` when drawing to a window.
     pub fn capture(&mut self) -> Option<Vec<u8>> {
         self.gpu.wait_idle();
+        let last = (self.count.wrapping_sub(1) % FRAMES as u64) as usize;
+        self.stats.sifted = self.hiding.as_mut().filter(|_| self.hides).and_then(|h| h.result(last));
         match self.output.as_mut()? {
             Output::Offscreen { image, readback } => {
                 let len = (image.extent.width * image.extent.height * 4) as usize;
@@ -636,11 +679,20 @@ impl Renderer {
         let small = |side: u32| ((side as f32 * self.share).round() as u32).clamp(1, side);
         let extent = vk::Extent2D { width: small(window.width), height: small(window.height) };
         let stretched = (extent != window).then_some(format);
-        if self.targets.as_ref().is_none_or(|t| t.extent != extent || t.picture.is_some() != stretched.is_some()) {
+        let fits = |t: &Targets| t.extent == extent && t.picture.is_some() == stretched.is_some() && t.readable == self.hides;
+        if !self.targets.as_ref().is_some_and(fits) {
+            if let Some(h) = &mut self.hiding {
+                h.let_go(&mut self.gpu);
+            }
             if let Some(old) = self.targets.take() {
                 old.destroy(&mut self.gpu);
             }
-            self.targets = Some(Targets::new(&mut self.gpu, &self.pipelines, self.shadow.as_ref().unwrap(), extent, stretched)?);
+            let shadow = self.shadow.as_ref().unwrap();
+            let targets = Targets::new(&mut self.gpu, &self.pipelines, shadow, extent, stretched, self.hides)?;
+            if let (Some(h), true) = (&mut self.hiding, self.hides) {
+                h.fit(&mut self.gpu, &targets)?;
+            }
+            self.targets = Some(targets);
         }
         self.stale = false;
         Ok(true)
@@ -675,7 +727,7 @@ impl Renderer {
         let barrier = [vk::MemoryBarrier2::default()
             .src_stage_mask(vk::PipelineStageFlags2::COPY)
             .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
-            .dst_stage_mask(vk::PipelineStageFlags2::VERTEX_SHADER)
+            .dst_stage_mask(vk::PipelineStageFlags2::VERTEX_SHADER | vk::PipelineStageFlags2::COMPUTE_SHADER)
             .dst_access_mask(vk::AccessFlags2::SHADER_STORAGE_READ)];
         d.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().memory_barriers(&barrier));
     }
@@ -782,8 +834,10 @@ impl Renderer {
         let mut list = DrawList {
             opaque: pass(&in_view, None, &|s| !is_glass(s), false, 0.0),
             glass: pass(&in_view, None, &is_glass, false, 0.0),
+            cut: None,
             shadows: Vec::new(),
         };
+        let city = list.glass.end as usize;
 
         let sun = self.suns[style];
         if let Some(sun) = sun {
@@ -835,7 +889,18 @@ impl Renderer {
         }
         stats.shadows = list.shadows.iter().filter(|s| s.0 != LAMP_LAYER).count();
         stats.draws = draws.len();
+        stats.city = indirect[..city].iter().map(|i| (i.instance_count * (i.index_count / 3)) as usize).sum();
         self.stats = stats;
+        if let Some(h) = &mut self.hiding {
+            let blocks = [&shapes.near, &shapes.far].map(|s| s[Shape::BLOCK.0 as usize].start);
+            if self.hides {
+                list.cut = h.prepare(slot, &draws, &indirect, (&list.opaque, &list.glass), |i| blocks.contains(&i.first_index));
+                self.crowded |= list.cut.is_none();
+            }
+            if list.cut.is_none() {
+                h.skip(slot);
+            }
+        }
 
         let projection = Mat4::perspective_infinite_reverse_rh(view.fov_y, aspect, NEAR);
         let f = &mut self.frames[slot];
@@ -846,6 +911,8 @@ impl Renderer {
             self.hands.pose(hands, out, place, Mat3::from_cols(right, up, -forward));
         }
         let shade = cubit_world::city::shade(view.position);
+        // Without hiding nobody looks there, but it should still be somewhere.
+        let [batches, visible] = self.hiding.as_ref().map_or([f.draws.address; 2], |h| h.addresses(slot));
         let data = FrameData {
             phase: shade.phase,
             view_proj: (projection * Mat4::look_to_rh(Vec3::ZERO, forward, up)).to_cols_array(),
@@ -878,6 +945,8 @@ impl Renderer {
             lamp_at: view.lamp.map_or(Vec3::ZERO, |l| l.at).into(),
             lamp_aim: view.lamp.map_or(forward, |l| l.aim).into(),
             lamp_proj: lamp_proj.to_cols_array(),
+            batches,
+            visible,
         };
         f.data.mapped()[..size_of::<FrameData>()].copy_from_slice(bytemuck::bytes_of(&data));
         let bytes: &[u8] = bytemuck::cast_slice(&draws);
@@ -915,17 +984,18 @@ impl Renderer {
         let to_color: Use = (written.0, written.1 | A::COLOR_ATTACHMENT_READ, L::ATTACHMENT_OPTIMAL);
         let to_depth: Use = (depth_stages, depth_writes | A::DEPTH_STENCIL_ATTACHMENT_READ, L::ATTACHMENT_OPTIMAL);
 
-        let scene = |pipeline: vk::Pipeline, camera: usize, range: &DrawRange| {
+        // Batches are drawn with the commands that the GPU wrote itself.
+        let scene = |pipeline: vk::Pipeline, camera: usize, range: &DrawRange, batches: bool| {
             if range.is_empty() {
                 return;
             }
             let stride = size_of::<Indirect>() as u32;
-            push(d, cmd, p, f.data.address, [camera as f32, range.start as f32]);
+            push(d, cmd, p, f.data.address, [camera as f32, range.start as f32, batches as u32 as f32]);
             d.cmd_bind_pipeline(cmd, graphics, pipeline);
             d.cmd_bind_index_buffer(cmd, self.indices.as_ref().unwrap().raw, 0, vk::IndexType::UINT32);
             d.cmd_draw_indexed_indirect(
                 cmd,
-                f.indirect.raw,
+                if batches { self.hiding.as_ref().unwrap().commands() } else { f.indirect.raw },
                 range.start as u64 * stride as u64,
                 range.len() as u32,
                 stride,
@@ -964,10 +1034,20 @@ impl Renderer {
                 d.cmd_begin_rendering(cmd, &info);
                 d.cmd_set_viewport(cmd, 0, &[viewport(area.extent, false)]);
                 d.cmd_set_scissor(cmd, 0, &[area]);
-                scene(p.shadow, i + 1, range);
+                scene(p.shadow, i + 1, range, false);
                 d.cmd_end_rendering(cmd);
             }
             layers(depth_written, read);
+        }
+
+        tick();
+
+        let (mut opaque, mut glassy, mut old_depth_ms) = (&draws.opaque, &draws.glass, old_depth);
+        if let (Some(cut), Some(hiding)) = (&draws.cut, &self.hiding) {
+            let with = With { frame: f.data.address, targets: t, pipelines: p, indices: self.indices.as_ref().unwrap().raw };
+            hiding.record(d, cmd, slot, cut, &with);
+            (opaque, glassy) = (&cut.opaque, &cut.glass);
+            old_depth_ms.0 |= S::COMPUTE_SHADER;
         }
 
         tick();
@@ -977,7 +1057,7 @@ impl Renderer {
             barrier(t.normal_ms.raw, COLOR, old_color, to_color),
             barrier(t.color.raw, COLOR, old_color, to_color),
             barrier(t.normal.raw, COLOR, old_color, to_color),
-            barrier(t.depth_ms.raw, DEPTH, old_depth, to_depth),
+            barrier(t.depth_ms.raw, DEPTH, old_depth_ms, to_depth),
             barrier(t.depth.raw, DEPTH, old_depth, to_depth),
         ]);
         let area = vk::Rect2D { offset: vk::Offset2D::default(), extent: t.extent };
@@ -1014,18 +1094,18 @@ impl Renderer {
                 d.cmd_bind_index_buffer(cmd, self.indices.as_ref().unwrap().raw, 0, vk::IndexType::UINT32);
                 d.cmd_draw_indexed(cmd, self.hand_indices.len() as u32, 1, self.hand_indices.start, 0, 0);
             }
-            scene(pipeline, 0, range);
+            scene(pipeline, 0, range, draws.cut.is_some());
             d.cmd_end_rendering(cmd);
         };
         match look.glass {
-            None => draw(look.surface, &draws.opaque, &t.color, &t.depth, true, true),
+            None => draw(look.surface, opaque, &t.color, &t.depth, true, true),
             Some(glass) => {
                 // Glass is drawn second and looks through at a copy of everything opaque.
                 barriers(&[
                     barrier(t.behind_color.raw, COLOR, old_color, to_color),
                     barrier(t.behind_depth.raw, DEPTH, old_depth, to_depth),
                 ]);
-                draw(look.surface, &draws.opaque, &t.behind_color, &t.behind_depth, true, false);
+                draw(look.surface, opaque, &t.behind_color, &t.behind_depth, true, false);
                 barriers(&[
                     barrier(t.behind_color.raw, COLOR, written, read),
                     barrier(t.behind_depth.raw, DEPTH, depth_written, read),
@@ -1034,7 +1114,7 @@ impl Renderer {
                     barrier(t.normal.raw, COLOR, written, to_color),
                     barrier(t.depth_ms.raw, DEPTH, depth_written, to_depth),
                 ]);
-                draw(glass, &draws.glass, &t.color, &t.depth, false, true);
+                draw(glass, glassy, &t.color, &t.depth, false, true);
             }
         }
         barriers(&[
@@ -1136,7 +1216,7 @@ impl Renderer {
                     image,
                     vk::ImageAspectFlags::COLOR,
                     written,
-                    (S::empty(), A::empty(), L::PRESENT_SRC_KHR),
+                    (S::ALL_COMMANDS, A::empty(), L::PRESENT_SRC_KHR),
                 )];
                 d.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().image_memory_barriers(&b));
             }
@@ -1158,11 +1238,12 @@ impl Renderer {
                     })
                     .image_extent(vk::Extent3D { width: image.extent.width, height: image.extent.height, depth: 1 });
                 d.cmd_copy_image_to_buffer(cmd, image.raw, L::TRANSFER_SRC_OPTIMAL, readback.raw, &[region]);
+                // The next frame draws to the same image, and copies it to the same place.
                 let host = [vk::MemoryBarrier2::default()
                     .src_stage_mask(S::COPY)
                     .src_access_mask(A::TRANSFER_WRITE)
-                    .dst_stage_mask(S::HOST)
-                    .dst_access_mask(A::HOST_READ)];
+                    .dst_stage_mask(S::HOST | S::COPY | S::COLOR_ATTACHMENT_OUTPUT)
+                    .dst_access_mask(A::HOST_READ | A::TRANSFER_WRITE)];
                 d.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().memory_barriers(&host));
             }
         }
@@ -1173,6 +1254,9 @@ impl Renderer {
 impl Drop for Renderer {
     fn drop(&mut self) {
         self.gpu.wait_idle();
+        if let Some(h) = self.hiding.take() {
+            h.destroy(&mut self.gpu);
+        }
         if let Some(t) = self.targets.take() {
             t.destroy(&mut self.gpu);
         }
@@ -1227,10 +1311,10 @@ fn viewport(e: vk::Extent2D, flip: bool) -> vk::Viewport {
     vk::Viewport { x: 0.0, y, width, height, min_depth: 0.0, max_depth: 1.0 }
 }
 
-unsafe fn push(d: &ash::Device, cmd: vk::CommandBuffer, p: &Pipelines, frame: u64, params: [f32; 2]) {
+unsafe fn push<const N: usize>(d: &ash::Device, cmd: vk::CommandBuffer, p: &Pipelines, frame: u64, params: [f32; N]) {
     let mut bytes = [0u8; targets::PUSH_SIZE as usize];
     bytes[..8].copy_from_slice(&frame.to_ne_bytes());
-    bytes[8..16].copy_from_slice(bytemuck::bytes_of(&params));
+    bytes[8..8 + 4 * N].copy_from_slice(bytemuck::cast_slice(&params));
     d.cmd_push_constants(cmd, p.layout, PUSH_STAGES, 0, &bytes);
 }
 

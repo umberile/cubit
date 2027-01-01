@@ -52,8 +52,10 @@ pub struct Pipelines {
 
 /// What kind of drawing a pipeline does.
 #[derive(Clone, Copy, PartialEq)]
-enum Kind {
+pub enum Kind {
     Scene,
+    /// Like a scene, but only its depth.
+    Walls,
     Shadow,
     Screen,
     ScreenAdd,
@@ -148,7 +150,7 @@ impl Pipelines {
     }
 }
 
-unsafe fn pipeline(
+pub unsafe fn pipeline(
     gpu: &Gpu,
     layout: vk::PipelineLayout,
     vert: &[u8],
@@ -161,7 +163,7 @@ unsafe fn pipeline(
         let words = read_spv(&mut Cursor::new(bytes)).map_err(|e| format!("shader: {e}"))?;
         d.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&words), None).map_err(vk_err("shader"))
     };
-    let scene = kind == Kind::Scene;
+    let scene = matches!(kind, Kind::Scene | Kind::Walls);
     let shadow = kind == Kind::Shadow;
     let mut stages = vec![(vk::ShaderStageFlags::VERTEX, module(vert)?)];
     if let Some(frag) = frag {
@@ -250,6 +252,8 @@ unsafe fn pipeline(
 /// Everything whose size follows the picture's.
 pub struct Targets {
     pub extent: vk::Extent2D,
+    /// Whether `depth_ms` can be read, which hiding needs. Some cards draw faster if it cannot.
+    pub readable: bool,
     /// The finished picture, if it is smaller than the window and has to be stretched, and how to read it.
     pub picture: Option<(Image, vk::DescriptorSet)>,
     pub color_ms: Image,
@@ -279,13 +283,15 @@ impl Targets {
         shadow: &Shadow,
         extent: vk::Extent2D,
         stretched: Option<vk::Format>,
+        readable: bool,
     ) -> Fallible<Self> {
         use vk::ImageUsageFlags as U;
         let one = vk::SampleCountFlags::TYPE_1;
         let sampled = U::COLOR_ATTACHMENT | U::SAMPLED;
         let color_ms = gpu.image("color x4", HDR, extent, SAMPLES, U::COLOR_ATTACHMENT)?;
         let normal_ms = gpu.image("normal x4", NORMAL, extent, SAMPLES, U::COLOR_ATTACHMENT)?;
-        let depth_ms = gpu.image("depth x4", DEPTH, extent, SAMPLES, U::DEPTH_STENCIL_ATTACHMENT)?;
+        let more = if readable { U::SAMPLED } else { U::empty() };
+        let depth_ms = gpu.image("depth x4", DEPTH, extent, SAMPLES, U::DEPTH_STENCIL_ATTACHMENT | more)?;
         let color = gpu.image("color", HDR, extent, one, sampled)?;
         let normal = gpu.image("normal", NORMAL, extent, one, sampled)?;
         let depth = gpu.image("depth", DEPTH, extent, one, U::DEPTH_STENCIL_ATTACHMENT | U::SAMPLED)?;
@@ -359,6 +365,7 @@ impl Targets {
                     None => None,
                 },
                 extent,
+                readable,
                 color_ms,
                 normal_ms,
                 depth_ms,

@@ -229,13 +229,39 @@ impl Gpu {
         usage: vk::ImageUsageFlags,
         layers: u32,
     ) -> Fallible<Image> {
+        self.image_with(label, format, extent, samples, usage, layers, 1)
+    }
+
+    /// An image with smaller versions of itself. Its view shows all of them; see `level_view`.
+    pub fn image_levels(
+        &mut self,
+        label: &str,
+        format: vk::Format,
+        extent: vk::Extent2D,
+        usage: vk::ImageUsageFlags,
+        levels: u32,
+    ) -> Fallible<Image> {
+        self.image_with(label, format, extent, vk::SampleCountFlags::TYPE_1, usage, 1, levels)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn image_with(
+        &mut self,
+        label: &str,
+        format: vk::Format,
+        extent: vk::Extent2D,
+        samples: vk::SampleCountFlags,
+        usage: vk::ImageUsageFlags,
+        layers: u32,
+        levels: u32,
+    ) -> Fallible<Image> {
         // SAFETY: as for `buffer`.
         unsafe {
             let info = vk::ImageCreateInfo::default()
                 .image_type(vk::ImageType::TYPE_2D)
                 .format(format)
                 .extent(vk::Extent3D { width: extent.width, height: extent.height, depth: 1 })
-                .mip_levels(1)
+                .mip_levels(levels)
                 .array_layers(layers)
                 .samples(samples)
                 .tiling(vk::ImageTiling::OPTIMAL)
@@ -246,7 +272,13 @@ impl Gpu {
             self.device
                 .bind_image_memory(raw, allocation.memory(), allocation.offset())
                 .map_err(vk_err(label))?;
-            let view = if layers == 1 { self.view(raw, format)? } else { self.array_view(raw, format, 0, layers, true)? };
+            let view = if levels > 1 {
+                self.level_view(raw, format, 0, levels)?
+            } else if layers == 1 {
+                self.view(raw, format)?
+            } else {
+                self.array_view(raw, format, 0, layers, true)?
+            };
             Ok(Image { raw, view, format, extent, allocation })
         }
     }
@@ -264,7 +296,22 @@ impl Gpu {
         array: bool,
     ) -> Fallible<vk::ImageView> {
         let kind = if array { vk::ImageViewType::TYPE_2D_ARRAY } else { vk::ImageViewType::TYPE_2D };
-        let range = whole(aspect_of(format)).base_array_layer(first).layer_count(count);
+        self.view_of(image, format, kind, whole(aspect_of(format)).base_array_layer(first).layer_count(count))
+    }
+
+    /// Shows only some of an image's smaller versions.
+    pub fn level_view(&self, image: vk::Image, format: vk::Format, first: u32, count: u32) -> Fallible<vk::ImageView> {
+        let range = whole(aspect_of(format)).base_mip_level(first).level_count(count);
+        self.view_of(image, format, vk::ImageViewType::TYPE_2D, range)
+    }
+
+    fn view_of(
+        &self,
+        image: vk::Image,
+        format: vk::Format,
+        kind: vk::ImageViewType,
+        range: vk::ImageSubresourceRange,
+    ) -> Fallible<vk::ImageView> {
         let info = vk::ImageViewCreateInfo::default()
             .image(image)
             .view_type(kind)

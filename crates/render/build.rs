@@ -24,6 +24,7 @@ fn compile_folder(compiler: &Compiler, folder: &Path, out: &Path) {
         let stage = match path.extension().and_then(|e| e.to_str()) {
             Some("vert") => ShaderStage::Vertex,
             Some("frag") => ShaderStage::Fragment,
+            Some("comp") => ShaderStage::Compute,
             _ => continue,
         };
         let parts: Vec<_> = path.strip_prefix("shaders").unwrap().iter().map(|p| p.to_str().unwrap()).collect();
