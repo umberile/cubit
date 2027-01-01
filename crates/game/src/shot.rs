@@ -5,7 +5,15 @@ use cubit_render::{Renderer, View};
 use cubit_world::Style;
 use std::{fs::File, io::BufWriter, time::Duration};
 
-pub fn take(path: &str, (width, height): (u32, u32), camera: Camera, style: Style, lamp: bool) -> Result<(), String> {
+/// `turning` draws the picture as if the camera were turning that many radians per second.
+pub fn take(
+    path: &str,
+    (width, height): (u32, u32),
+    camera: Camera,
+    style: Style,
+    lamp: bool,
+    turning: f32,
+) -> Result<(), String> {
     let mut renderer = Renderer::offscreen(width, height)?;
     let mut streamer = Streamer::new(style);
     // Look away while loading, so that waiting for uploads costs almost nothing to draw.
@@ -17,6 +25,8 @@ pub fn take(path: &str, (width, height): (u32, u32), camera: Camera, style: Styl
         time: 3.0,
         exposure: EXPOSURE,
         lamp,
+        turn: glam::Vec3::Y * turning,
+        velocity: glam::Vec3::ZERO,
     };
     loop {
         streamer.update(camera.position, &mut renderer);

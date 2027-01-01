@@ -137,9 +137,9 @@ There is a slower alternative. You can treat yourself with scavenged things, whi
 
 ### Art direction · Open
 
-Undecided on purpose. The **style lab** shows one scene in five styles, on keys 1 to 5. They share the floor plan and the viewpoints, and differ in shape, material and light as well as color. [STYLES.md](STYLES.md) explains how one is built.
+Undecided on purpose. The **style lab** shows one scene in six styles, on keys 1 to 6. They share the floor plan and the viewpoints, and differ in shape, material and light as well as color. [STYLES.md](STYLES.md) explains how one is built.
 
-![Five styles seen from the same places](images/styles.jpg)
+![Six styles seen from the same places](images/styles.jpg)
 
 | Style | Shapes | Materials | Light |
 |---|---|---|---|
@@ -148,6 +148,16 @@ Undecided on purpose. The **style lab** shows one scene in five styles, on keys 
 | **Engraving** | Heavy masonry in deep relief, ranks of angels, prison machinery below | Ink and paper: hatching that follows the surface, after Doré | Light is where the lines stop |
 | **Lattice** | Faceted crystal, everything built from prisms. Each region has its own foundation gem | Translucent, refracting, lit from within | The structure is the lamp |
 | **Ossuary** | Grown and not built: ribs, sockets, stretched skin, no straight lines | Pearl, wax, bone, wet jasper | Dim, close, light passing through thin walls |
+| **Illumination** | Engraving's | Ink wash on paper, cool above and brown below, and gold leaf | Engraving's, with bare paper where it is bright |
+
+Engraving is the favourite so far. The worry is that hatching everywhere tires the eye over hours, and flickers in motion. Illumination, on key 6, is the same city drawn to answer that:
+
+- Soft wash makes most tones. Lines are kept for figures, deep shadow and the underlayer.
+- Fine lines dissolve into the wash where the picture moves fast, and return when it is still. The tone stays the same.
+- Gold leaf is the one shiny thing in an ink world. The street is polished and reflects.
+- Not done: bold outlines for what you can use or should fear. Nothing in the city is usable yet.
+
+*Proposed:* the amount of line carries meaning. The perfect city is nearly blank paper, the underlayer is scratched dense, and as likeness rises the lines on your own hands thin out.
 
 The style may also be a mechanic. If the upper city and the underlayer end up in different styles, likeness could blend one into the other as you change.
 

@@ -1,6 +1,6 @@
 //! The window, its input, and the loop that keeps the picture moving.
 
-use crate::camera::{Camera, VIEWS};
+use crate::camera::{Camera, Motion, VIEWS};
 use crate::{shot::summary, streamer::Streamer};
 use cubit_render::{Renderer, View};
 use cubit_world::{measure::HALF_CITY, Style, STADION};
@@ -26,6 +26,7 @@ struct App {
     /// A style being loaded. It takes over once it is complete, so switching never shows a gap.
     next: Option<Streamer>,
     camera: Camera,
+    motion: Motion,
     lamp: bool,
     held: HashSet<KeyCode>,
     captured: bool,
@@ -46,6 +47,7 @@ pub fn open(camera: Camera, style: Style, lamp: bool) -> Result<(), String> {
         streamer: Streamer::new(style),
         next: None,
         camera,
+        motion: Motion::default(),
         lamp,
         held: HashSet::new(),
         captured: false,
@@ -100,12 +102,20 @@ impl App {
                 }
             }
             _ => {
-                let digits = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5];
+                let digits = [
+                    KeyCode::Digit1,
+                    KeyCode::Digit2,
+                    KeyCode::Digit3,
+                    KeyCode::Digit4,
+                    KeyCode::Digit5,
+                    KeyCode::Digit6,
+                ];
                 let views = [KeyCode::F1, KeyCode::F2, KeyCode::F3, KeyCode::F4, KeyCode::F5];
                 if let Some(i) = digits.iter().position(|k| *k == code) {
                     self.switch_to(Style::ALL[i]);
                 } else if let Some(i) = views.iter().position(|k| *k == code).filter(|i| *i < VIEWS.len()) {
                     self.camera = Camera { speed: self.camera.speed, ..Camera::at_view(i) };
+                    self.motion.forget();
                 }
             }
         }
@@ -137,6 +147,7 @@ impl App {
             axis(KeyCode::KeyW, KeyCode::KeyS),
         );
         self.camera.fly(push, self.held.contains(&KeyCode::ShiftLeft), dt);
+        self.motion.follow(&self.camera, dt);
         self.streamer.update(self.camera.position, renderer);
         if let Some(next) = &mut self.next {
             next.update(self.camera.position, renderer);
@@ -153,6 +164,8 @@ impl App {
             time: (now - self.start).as_secs_f32(),
             exposure: EXPOSURE,
             lamp: self.lamp,
+            turn: self.motion.turn,
+            velocity: self.motion.velocity,
         })?;
 
         self.frames += 1;

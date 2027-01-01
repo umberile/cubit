@@ -4,9 +4,9 @@ A first-person game inside the last city: a cube 2,220 km on a side, still perfe
 
 It runs on its own engine, written in Rust and Vulkan for this game alone.
 
-![Five styles seen from the same places](docs/images/styles.jpg)
+![Six styles seen from the same places](docs/images/styles.jpg)
 
-**Status: very early.** There is a window, a free camera, and one slice of the city in five styles: Basilica, Monolith, Engraving, Lattice and Ossuary. Press 1 to 5 to switch between them where you stand. One of them, or a mix, will become the look of the game. There is no gameplay yet.
+**Status: very early.** There is a window, a free camera, and one slice of the city in six styles: Basilica, Monolith, Engraving, Lattice, Ossuary and Illumination. Press 1 to 6 to switch between them where you stand. One of them, or a mix, will become the look of the game. There is no gameplay yet.
 
 - [Design](docs/DESIGN.md): what the game is, and why the engine is built the way it is
 - [Styles](docs/STYLES.md): how a style is put together
@@ -36,7 +36,7 @@ The first build takes a few minutes.
 | Shift | Ten times faster |
 | Mouse wheel | Change speed |
 | F | Lamp |
-| 1 to 5 | Style: Basilica, Monolith, Engraving, Lattice, Ossuary |
+| 1 to 6 | Style: Basilica, Monolith, Engraving, Lattice, Ossuary, Illumination |
 | F1 to F5 | Jump to a view: arrival, gate, nave, below, outside |
 | F11 | Full screen |
 

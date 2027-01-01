@@ -15,11 +15,11 @@ A window, a free camera and one slice of the city.
 
 ## M1: Style lab · waiting for a choice
 
-One scene and five 3D styles you can switch between while standing in it: Basilica, Monolith, Engraving, Lattice and Ossuary. See [the design doc](DESIGN.md#art-direction--open).
+One scene and six 3D styles you can switch between while standing in it: Basilica, Monolith, Engraving, Lattice, Ossuary, and Illumination, a calmer Engraving. See [the design doc](DESIGN.md#art-direction--open).
 
 - [x] A style can replace shapes, materials, light and air
 - [x] Shadows from a distant light, and glass that bends what is behind it
-- [x] Five styles, the same viewpoints, switching in place
+- [x] Six styles, the same viewpoints, switching in place
 - [x] Frame rate and GPU time in the title bar
 - [ ] Measured on a real graphics card
 

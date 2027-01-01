@@ -3,8 +3,12 @@
 // with fog, shafts and occlusion, and turns darkness into line width. That way every tone in the
 // picture is made by lines, and nothing is ever plain grey.
 
+#ifndef LINES_ON_SCREEN
+#define LINES_ON_SCREEN 165.0
+#endif
+
 // Distance between two lines in pixels, the same at every distance from the camera.
-float lineGap() { return clamp(F.size.y / 165.0, 4.4, 14.0); }
+float lineGap() { return clamp(F.size.y / LINES_ON_SCREEN, 4.4, 14.0); }
 
 vec2 hash22(vec2 p) {
     vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));

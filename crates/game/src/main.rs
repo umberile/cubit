@@ -12,10 +12,14 @@ const HELP: &str = "\
 cubit
 
   cubit                      open the window
-  cubit --style NAME         start in: basilica, monolith, engraving, lattice, ossuary
+  cubit --style NAME         start in: basilica, monolith, engraving, lattice, ossuary,
+                             illumination
   cubit --view NAME          start at: arrival, gate, nave, below, outside
+  cubit --at I,H,A,Y,P       start anywhere: stadia inside the gate, metres above the street,
+                             metres across it, and the direction in degrees: left, up
   cubit --shot FILE.png      draw one picture without opening a window
         --size 1920x1080     size of that picture
+        --turning 60         as if the camera were turning, in degrees per second
         --no-lamp            put out the lamp
 ";
 
@@ -27,7 +31,8 @@ fn main() {
 }
 
 fn run() -> Result<(), String> {
-    let mut view = 0;
+    let mut camera = camera::Camera::at_view(0);
+    let mut turning = 0.0f32;
     let mut style = Style::Basilica;
     let mut shot = None;
     let mut size = (1920, 1080);
@@ -38,10 +43,11 @@ fn run() -> Result<(), String> {
         match arg.as_str() {
             "--view" => {
                 let name = value("a name")?;
-                view = camera::VIEWS
+                let view = camera::VIEWS
                     .iter()
                     .position(|v| v.0 == name)
                     .ok_or(format!("There is no view called {name}\n\n{HELP}"))?;
+                camera = camera::Camera::at_view(view);
             }
             "--style" => {
                 let name = value("a name")?;
@@ -61,6 +67,18 @@ fn run() -> Result<(), String> {
                     .filter(|&(w, h)| w * h <= 7680 * 4320)
                     .ok_or(format!("{text} is not a usable size\n\n{HELP}"))?;
             }
+            "--at" => {
+                let text = value("five numbers, like 1.4,1.68,14,-6,9")?;
+                let n: Vec<f64> = text.split(',').filter_map(|n| n.trim().parse().ok()).collect();
+                let &[inward, height, across, yaw, pitch] = &n[..] else {
+                    return Err(format!("{text} is not five numbers\n\n{HELP}"));
+                };
+                camera = camera::Camera::looking([inward, height, across], [yaw as f32, pitch as f32]);
+            }
+            "--turning" => {
+                let text = value("degrees per second")?;
+                turning = text.parse::<f32>().map_err(|_| format!("{text} is not a number\n\n{HELP}"))?.to_radians();
+            }
             "--no-lamp" => lamp = false,
             "--help" | "-h" => {
                 report("cubit", HELP);
@@ -69,9 +87,8 @@ fn run() -> Result<(), String> {
             _ => return Err(format!("Unknown option {arg}\n\n{HELP}")),
         }
     }
-    let camera = camera::Camera::at_view(view);
     match shot {
-        Some(path) => shot::take(&path, size, camera, style, lamp),
+        Some(path) => shot::take(&path, size, camera, style, lamp, turning),
         None => window::open(camera, style, lamp),
     }
 }

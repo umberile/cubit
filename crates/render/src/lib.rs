@@ -52,6 +52,9 @@ pub struct View {
     pub time: f32,
     pub exposure: f32,
     pub lamp: bool,
+    /// How the camera turns (radians per second around each axis) and moves (metres per second).
+    pub turn: Vec3,
+    pub velocity: Vec3,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -97,6 +100,8 @@ struct FrameData {
     has_sun: f32,
     shadow_texel: [f32; CASCADES],
     shadow_proj: [[f32; 16]; CASCADES],
+    turn: [f32; 3],
+    velocity: [f32; 3],
 }
 
 #[repr(C)]
@@ -537,6 +542,7 @@ impl Renderer {
             origin: Vec3,
             mid: Vec3,
             half: Vec3,
+            id: ChunkId,
             tier: usize,
             chunk: &'a Loaded,
         }
@@ -551,11 +557,13 @@ impl Renderer {
                 let distance = Vec3::ZERO.clamp(lo, hi).length();
                 let tier = id.tier as usize;
                 let (mid, half) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
-                (distance < TIERS[tier].radius as f32).then_some(Near { distance, origin, mid, half, tier, chunk })
+                (distance < TIERS[tier].radius as f32).then_some(Near { distance, origin, mid, half, id: *id, tier, chunk })
             })
             .collect();
-        // Nearest first, so that hidden surfaces are rejected before they are shaded.
-        near.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+        // Nearest first, so that hidden surfaces are rejected before they are shaded. Ties always fall
+        // the same way, or pixels where two pieces touch would blink whenever something loads.
+        let order = |n: &Near| (n.id.tier, n.id.coord.to_array());
+        near.sort_by(|a, b| a.distance.total_cmp(&b.distance).then_with(|| order(a).cmp(&order(b))));
 
         let (shapes, glass) = (&self.shapes[style], self.glass[style]);
         let mut draws: Vec<DrawData> = Vec::new();
@@ -657,6 +665,8 @@ impl Renderer {
             has_sun: sun.is_some() as u32 as f32,
             shadow_texel,
             shadow_proj: shadow_proj.map(|m| m.to_cols_array()),
+            turn: view.turn.into(),
+            velocity: view.velocity.into(),
         };
         f.data.mapped()[..size_of::<FrameData>()].copy_from_slice(bytemuck::bytes_of(&data));
         let bytes: &[u8] = bytemuck::cast_slice(&draws);

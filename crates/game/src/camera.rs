@@ -28,7 +28,12 @@ pub const VIEWS: [(&str, [f64; 3], [f32; 2]); 5] = [
 
 impl Camera {
     pub fn at_view(index: usize) -> Camera {
-        let (_, [inward, height, across], [yaw, pitch]) = VIEWS[index];
+        let (_, place, direction) = VIEWS[index];
+        Camera::looking(place, direction)
+    }
+
+    /// In the units of `VIEWS`.
+    pub fn looking([inward, height, across]: [f64; 3], [yaw, pitch]: [f32; 2]) -> Camera {
         Camera {
             position: DVec3::new((HALF_CITY as f64 - inward) * STADION, height, across),
             yaw: yaw.to_radians(),
@@ -65,6 +70,36 @@ impl Camera {
     }
 }
 
+/// How the camera is moving, smoothed. It follows a start at once and lets go more slowly, so that
+/// what hides during motion does not flicker at every small correction.
+#[derive(Default)]
+pub struct Motion {
+    pub turn: Vec3,
+    pub velocity: Vec3,
+    last: Option<(DVec3, Vec3)>,
+}
+
+impl Motion {
+    pub fn follow(&mut self, camera: &Camera, dt: f64) {
+        let now = (camera.position, camera.forward());
+        let (position, forward) = self.last.replace(now).unwrap_or(now);
+        if dt <= 0.0 {
+            return;
+        }
+        let ease = |from: Vec3, to: Vec3| {
+            let seconds = if to.length() > from.length() { 0.05 } else { 0.22 };
+            from.lerp(to, 1.0 - (-dt as f32 / seconds).exp())
+        };
+        self.turn = ease(self.turn, forward.cross(now.1) / dt as f32);
+        self.velocity = ease(self.velocity, ((now.0 - position) / dt).as_vec3());
+    }
+
+    /// Call after jumping somewhere, which is not motion.
+    pub fn forget(&mut self) {
+        *self = Motion::default();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -80,5 +115,26 @@ mod tests {
         assert!(c.position.z < start.z - 1.0);
         c.turn(100.0, 0.0);
         assert!(c.forward().z < -0.1);
+    }
+
+    #[test]
+    fn motion_starts_fast_fades_and_survives_a_jump() {
+        let mut c = Camera::at_view(0);
+        let mut m = Motion::default();
+        m.follow(&c, 0.016);
+        for _ in 0..30 {
+            c.turn(10.0, 0.0);
+            m.follow(&c, 0.016);
+        }
+        // 0.018 radians every 16 ms, and a little less because the camera looks up.
+        assert!((m.turn.length() - 1.12).abs() < 0.05, "{}", m.turn);
+        for _ in 0..90 {
+            m.follow(&c, 0.016);
+        }
+        assert!(m.turn.length() < 0.01);
+        c = Camera::at_view(1);
+        m.forget();
+        m.follow(&c, 0.016);
+        assert_eq!((m.turn, m.velocity), (Vec3::ZERO, Vec3::ZERO));
     }
 }

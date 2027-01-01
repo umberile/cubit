@@ -29,6 +29,8 @@ layout(buffer_reference, scalar, buffer_reference_align = 16) readonly buffer Fr
     vec3 sun;     float hasSun;    // direction towards the sun, for styles that have one
     vec4 shadowTexel;              // metres per shadow texel, for each cascade
     mat4 shadowProj[4];
+    vec3 turn;                     // how fast the camera turns, radians per second around each axis
+    vec3 velocity;                 // and moves, metres per second
 };
 
 layout(push_constant, scalar) uniform Push {

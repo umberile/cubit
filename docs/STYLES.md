@@ -11,6 +11,9 @@ plan, so they can be compared from the same spot, and swapped while you stand in
 | `crates/render/shaders/<name>/air.frag` | Fog, sky, post-processing, output |
 | `crates/render/shaders/<name>/glass.frag` | Optional: see-through materials |
 
+A style can build on another. Illumination uses Engraving's pieces, meshes and most of its shaders,
+with `ILLUMINATED` defined where they part ways.
+
 ## The plan
 
 `city.rs` says which cells are open. A cell is 185 m. X runs along the nave, and the gate is at
@@ -47,7 +50,8 @@ are metres relative to the camera. For patterns fixed to the world, add `F.inwar
 `F.across`, which say where the camera is, or use the shape's own coordinates.
 `surface.frag` writes linear HDR colour (alpha 1 exempts a surface from ambient occlusion) and the
 normal. `shadow.glsl` gives `sunlit`, `sunlitAir` for shafts of light, and `solidTowardsSun` for light
-soaking through thin walls. `tone.glsl` gives `toScreen`. Shadow maps need `Look::sun`.
+soaking through thin walls. `tone.glsl` gives `toScreen`. `F.turn` and
+`F.velocity` say how the camera moves, for fine patterns that should hide in motion. Shadow maps need `Look::sun`.
 
 Glass shapes draw after everything else, and can read the opaque picture (binding 0) and its depth
 (binding 1). Glass does not see other glass, and casts no shadow.

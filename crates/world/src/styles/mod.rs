@@ -19,10 +19,19 @@ pub enum Style {
     Engraving,
     Lattice,
     Ossuary,
+    /// The same city as `Engraving`, drawn with wash and gold leaf where that has only lines.
+    Illumination,
 }
 
 impl Style {
-    pub const ALL: [Style; 5] = [Style::Basilica, Style::Monolith, Style::Engraving, Style::Lattice, Style::Ossuary];
+    pub const ALL: [Style; 6] = [
+        Style::Basilica,
+        Style::Monolith,
+        Style::Engraving,
+        Style::Lattice,
+        Style::Ossuary,
+        Style::Illumination,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -31,6 +40,7 @@ impl Style {
             Style::Engraving => "Engraving",
             Style::Lattice => "Lattice",
             Style::Ossuary => "Ossuary",
+            Style::Illumination => "Illumination",
         }
     }
 
@@ -43,7 +53,7 @@ impl Style {
         match self {
             Style::Basilica => basilica::build_cell(cell, tier, base, out),
             Style::Monolith => monolith::build_cell(cell, tier, base, out),
-            Style::Engraving => engraving::build_cell(cell, tier, base, out),
+            Style::Engraving | Style::Illumination => engraving::build_cell(cell, tier, base, out),
             Style::Lattice => lattice::build_cell(cell, tier, base, out),
             Style::Ossuary => ossuary::build_cell(cell, tier, base, out),
         }

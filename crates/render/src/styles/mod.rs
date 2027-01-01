@@ -6,6 +6,7 @@ use glam::Vec3;
 
 mod basilica;
 mod engraving;
+mod illumination;
 mod lattice;
 mod monolith;
 mod ossuary;
@@ -44,5 +45,6 @@ pub fn look(style: Style) -> Look {
         Style::Engraving => engraving::look(),
         Style::Lattice => lattice::look(),
         Style::Ossuary => ossuary::look(),
+        Style::Illumination => illumination::look(),
     }
 }
