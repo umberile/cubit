@@ -68,6 +68,7 @@ pub struct Tally {
     frames: Vec<f32>,
     busy: f32,
     gpu: f32,
+    shadows: usize,
     stages: [f32; STAGES.len()],
     last: Stats,
 }
@@ -77,6 +78,7 @@ impl Tally {
         self.frames.push(ms);
         self.busy += (ms - stats.wait_ms).max(0.0);
         self.gpu += stats.gpu_ms;
+        self.shadows += stats.shadows;
         for (sum, s) in self.stages.iter_mut().zip(stats.stages) {
             *sum += s;
         }
@@ -94,7 +96,7 @@ impl Tally {
         let low = slowest.iter().sum::<f32>() / slowest.len() as f32;
         let stages: Vec<_> = STAGES.iter().zip(self.stages).map(|(name, s)| format!("{name} {:.2}", s / n)).collect();
         format!(
-            "{:.1} fps, slowest 1% {:.1} fps, longest frame {:.1} ms | GPU {:.2} ms ({}) | CPU {:.2} ms | {} pieces, {:.1}M triangles, {} draws",
+            "{:.1} fps, slowest 1% {:.1} fps, longest frame {:.1} ms | GPU {:.2} ms ({}) | CPU {:.2} ms | {} pieces, {:.1}M triangles, {} draws, {:.2} shadow maps",
             1000.0 * n / self.frames.iter().sum::<f32>(),
             1000.0 / low,
             sorted.last().unwrap(),
@@ -104,6 +106,7 @@ impl Tally {
             self.last.pieces,
             self.last.triangles as f64 / 1e6,
             self.last.draws,
+            self.shadows as f32 / n,
         )
     }
 

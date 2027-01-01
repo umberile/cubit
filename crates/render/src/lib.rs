@@ -10,6 +10,7 @@ mod meshes;
 mod output;
 mod pool;
 mod sculpt;
+mod shadows;
 mod styles;
 mod targets;
 
@@ -21,7 +22,7 @@ pub use gpu::{Fallible, Hardware};
 use ash::vk;
 use bytemuck::{Pod, Zeroable};
 use cubit_world::{measure::HALF_CITY, ChunkGeometry, ChunkId, Shape, Style, STADION, TIERS};
-use glam::{DVec3, Mat3, Mat4, Vec3, Vec4};
+use glam::{DVec3, Mat3, Mat4, Vec3};
 use gpu::{vk_err, whole, Buffer, Gpu, Image};
 use gpu_allocator::MemoryLocation;
 use hands::{HandModel, HandVertex};
@@ -32,7 +33,8 @@ use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 use styles::look;
-use targets::{Pipelines, Shadow, Targets, CASCADES, PUSH_STAGES, SHADOW_SIZE};
+use shadows::Shadows;
+use targets::{Pipelines, Shadow, Targets, CASCADES, PUSH_STAGES};
 
 const FRAMES: usize = 2;
 /// Moments timed in every frame: the start, and the end of each stage.
@@ -47,9 +49,6 @@ const NEAR: f32 = 0.05;
 const HAND_SCALE: f32 = 0.3;
 /// Hands are seen through a longer lens than the city, or the wide view would stretch them.
 const HAND_FOV: f32 = 0.96;
-/// Half-width of each shadow cascade in metres, and how deep the light's view is.
-const CASCADE_RADIUS: [f32; CASCADES] = [90.0, 420.0, 2000.0, 9500.0];
-const SUN_RANGE: f32 = 30_000.0;
 /// Beyond this distance a tier uses the far version of its shapes.
 const FAR_SHAPES: [f32; TIERS.len()] = [1500.0, 700.0, 200.0];
 
@@ -80,6 +79,8 @@ pub struct Stats {
     pub draws: usize,
     pub pieces: usize,
     pub triangles: usize,
+    /// How many shadow maps had to be drawn again.
+    pub shadows: usize,
     /// Time the GPU spent on a recent frame, in milliseconds. Zero if it cannot tell.
     pub gpu_ms: f32,
     /// The same, for each of `STAGES`.
@@ -171,8 +172,8 @@ type DrawRange = Range<u32>;
 struct DrawList {
     opaque: DrawRange,
     glass: DrawRange,
-    /// Empty for styles without a sun.
-    shadows: Vec<DrawRange>,
+    /// The shadow maps to draw again.
+    shadows: Vec<(usize, DrawRange)>,
 }
 
 struct Loaded {
@@ -197,6 +198,9 @@ pub struct Renderer {
     indices: Option<Buffer>,
     instances: Option<Buffer>,
     shadow: Option<Shadow>,
+    shadows: Shadows,
+    /// What has reached the GPU since the last frame.
+    arrived: Vec<(Style, ChunkId)>,
     /// In the order of `Style::ALL`, like the two below.
     shapes: Vec<ShapeSet>,
     suns: Vec<Option<Vec3>>,
@@ -316,6 +320,8 @@ impl Renderer {
             indices: Some(indices),
             instances: Some(instances),
             shadow: Some(shadow),
+            shadows: Shadows::new(),
+            arrived: Vec::new(),
             shapes,
             suns,
             glass,
@@ -581,6 +587,7 @@ impl Renderer {
             self.frames[slot].staging.mapped()[used..used + bytes.len()].copy_from_slice(bytes);
             let chunk = self.chunks.get_mut(id).expect("queued chunks are loaded");
             chunk.ready = true;
+            self.arrived.push(*id);
             copies.push(vk::BufferCopy {
                 src_offset: used as u64,
                 dst_offset: chunk.start as u64 * size_of::<Instance>() as u64,
@@ -646,8 +653,10 @@ impl Renderer {
         let mut draws: Vec<DrawData> = Vec::new();
         let mut indirect: Vec<Indirect> = Vec::new();
         let mut stats = self.timing;
-        let mut pass = |seen: &dyn Fn(&Near) -> bool, wanted: &dyn Fn(usize) -> bool, far: bool| -> DrawRange {
+        let mut pass = |seen: &dyn Fn(&Near) -> bool, wanted: &dyn Fn(usize) -> bool, far: bool, slack: f32| -> DrawRange {
             let start = draws.len() as u32;
+            // Pieces begin to shrink at 0.8 of this. See scene.vert.
+            let radius = |tier: usize| TIERS[tier].radius as f32 - slack / 0.8;
             for n in near.iter().filter(|n| seen(n)) {
                 let meshes = if far || n.distance > FAR_SHAPES[n.tier] { &shapes.far } else { &shapes.near };
                 for (shape, range) in n.chunk.ranges.iter().enumerate() {
@@ -655,7 +664,7 @@ impl Renderer {
                         continue;
                     }
                     let mesh = &meshes[shape];
-                    draws.push(DrawData { origin: n.origin.into(), radius: TIERS[n.tier].radius as f32 });
+                    draws.push(DrawData { origin: n.origin.into(), radius: radius(n.tier) });
                     indirect.push(Indirect {
                         index_count: mesh.len() as u32,
                         instance_count: range.len() as u32,
@@ -675,46 +684,30 @@ impl Renderer {
         let in_view = |n: &Near| planes.iter().all(|p| n.mid.dot(*p) + n.half.dot(p.abs()) > 0.0);
         let is_glass = |shape: usize| glass.iter().any(|g| g.0 as usize == shape);
         let mut list = DrawList {
-            opaque: pass(&in_view, &|s| !is_glass(s), false),
-            glass: pass(&in_view, &is_glass, false),
+            opaque: pass(&in_view, &|s| !is_glass(s), false, 0.0),
+            glass: pass(&in_view, &is_glass, false, 0.0),
             shadows: Vec::new(),
         };
 
         let sun = self.suns[style];
-        let mut shadow_proj = [Mat4::IDENTITY; CASCADES];
-        let mut shadow_texel = [0.0; CASCADES];
         if let Some(sun) = sun {
-            let side = sun.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);
-            let top = side.cross(sun);
-            for (i, radius) in CASCADE_RADIUS.into_iter().enumerate() {
-                let texel = 2.0 * radius / SHADOW_SIZE as f32;
-                // Cover mostly what is ahead, in whole texels of the world, so that shadow edges
-                // stay put while the camera moves.
-                let centre = forward * radius * 0.6;
-                let snap = |axis: Vec3| {
-                    let at = view.position.dot(axis.as_dvec3()) + centre.dot(axis) as f64;
-                    let texel = texel as f64;
-                    centre.dot(axis) - (at - (at / texel).floor() * texel) as f32
-                };
-                let (x, y) = (snap(side), snap(top));
-                shadow_texel[i] = texel;
-                // Written as rows: across, up, and away from the sun.
-                shadow_proj[i] = Mat4::from_cols(
-                    (side / radius).extend(-x / radius),
-                    (top / radius).extend(-y / radius),
-                    (-sun / (2.0 * SUN_RANGE)).extend(0.5),
-                    Vec4::W,
-                )
-                .transpose();
-                let in_light = |n: &Near| {
-                    let over = |axis: Vec3, at: f32| (n.mid.dot(axis) - at).abs() < radius + n.half.dot(axis.abs());
-                    // Details are smaller than a texel in the wide cascades.
-                    n.tier + i < CASCADES && over(side, x) && over(top, y)
-                };
-                // Glass casts no shadow.
-                list.shadows.push(pass(&in_light, &|s| !is_glass(s), i > 0));
+            // Details are smaller than a texel in the wide maps.
+            let fits = |n: &Near, i: usize| n.tier + i < CASCADES;
+            self.shadows.follow(view.style, sun, view.position);
+            for n in near.iter().filter(|n| self.arrived.contains(&(view.style, n.id))) {
+                (0..CASCADES).filter(|i| fits(n, *i)).for_each(|i| self.shadows.change(i, n.mid, n.half));
             }
+            for i in self.shadows.choose(forward).into_iter().enumerate().filter_map(|(i, chosen)| chosen.then_some(i)) {
+                let in_light = |n: &Near| fits(n, i) && self.shadows.covers(i, n.mid, n.half);
+                // Glass casts no shadow.
+                let range = pass(&in_light, &|s| !is_glass(s), i > 0, shadows::slack(i));
+                list.shadows.push((i, range));
+            }
+        } else {
+            self.shadows.clear();
         }
+        self.arrived.clear();
+        stats.shadows = list.shadows.len();
         stats.draws = draws.len();
         self.stats = stats;
 
@@ -747,8 +740,8 @@ impl Renderer {
             hands: f.hands.address,
             sun: sun.unwrap_or(Vec3::Y).into(),
             has_sun: sun.is_some() as u32 as f32,
-            shadow_texel,
-            shadow_proj: shadow_proj.map(|m| m.to_cols_array()),
+            shadow_texel: std::array::from_fn(shadows::texel),
+            shadow_proj: std::array::from_fn(|i| self.shadows.projection(i).to_cols_array()),
             turn: view.turn.into(),
             velocity: view.velocity.into(),
             closed: view.closed,
@@ -819,11 +812,18 @@ impl Renderer {
         };
 
         if !draws.shadows.is_empty() {
-            barriers(&[barrier(shadow.image.raw, DEPTH, old_depth, to_depth)]);
+            let layers = |from: Use, to: Use| {
+                let one = |(i, _): &(usize, DrawRange)| {
+                    let layer = whole(DEPTH).base_array_layer(*i as u32).layer_count(1);
+                    barrier(shadow.image.raw, DEPTH, from, to).subresource_range(layer)
+                };
+                barriers(&draws.shadows.iter().map(one).collect::<Vec<_>>());
+            };
+            layers(old_depth, to_depth);
             let area = vk::Rect2D { offset: vk::Offset2D::default(), extent: shadow.image.extent };
-            for (i, range) in draws.shadows.iter().enumerate() {
+            for (i, range) in &draws.shadows {
                 let depth = vk::RenderingAttachmentInfo::default()
-                    .image_view(shadow.layers[i])
+                    .image_view(shadow.layers[*i])
                     .image_layout(L::ATTACHMENT_OPTIMAL)
                     .load_op(vk::AttachmentLoadOp::CLEAR)
                     .store_op(vk::AttachmentStoreOp::STORE)
@@ -837,7 +837,7 @@ impl Renderer {
                 scene(p.shadow, i + 1, range);
                 d.cmd_end_rendering(cmd);
             }
-            barriers(&[barrier(shadow.image.raw, DEPTH, depth_written, read)]);
+            layers(depth_written, read);
         }
 
         tick();
