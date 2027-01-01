@@ -23,7 +23,7 @@ layout(location = 1) out vec4 outNormal;
 // Must match `Material` in crates/world/src/styles/engraving.rs, and the shapes there.
 const uint FIGURE = 2, FEATHER = 3, STREET = 4, JASPER = 5, IRON = 6, TIMBER = 7, LIGHT = 8, EMBER = 9, VESSEL = 10;
 const uint BLOCK = 0, ARCH = 2, COLOSSUS = 4, WING = 5, ANGEL = 6, ROUND = 10, STAIR = 11, VEILED = 16, PLINTH = 18, CORNICE = 19,
-           BALUSTER = 20, FLUTED = 21, JAMB = 22, RAIL = 23;
+           BALUSTER = 20, FLUTED = 21, JAMB = 22, RAIL = 23, DOOR = 24;
 // The mark of an arch with a line of gold along its inner edge.
 const uint GILDED = 6;
 
@@ -52,7 +52,9 @@ float groove(float x, float period, float wide, float pixel, out float slope) {
     float d = (fract(x / period + 0.5) - 0.5) * period, w = wide + pixel;
     float in_ = 1.0 - smoothstep(0.0, w, abs(d));
     float keep = min(1.0, wide / w) * (1.0 - smoothstep(0.06, 0.22, pixel / period));
-    slope = sign(d) * in_ * keep;
+    // Nothing may jump in the middle of it, or it sparkles when you move.
+    float side = clamp(d / w, -1.0, 1.0);
+    slope = 1.4 * side * in_ * keep;
     return in_ * keep;
 }
 
@@ -105,11 +107,15 @@ void main() {
     vec3 T = flatways ? vec3(-1, 0, 0) : (a.x > a.z ? vec3(0, 0, 1) : vec3(-1, 0, 0)), B = flatways ? vec3(0, 0, 1) : vec3(0, 1, 0);
     bool dressed = shape == PLINTH || shape == CORNICE || shape == BALUSTER || shape == RAIL;
     if (stone) {
-        float tone = hash21(floor(uv / vec2(37.0, 18.5)) + a.zx * 31.0);
-        albedo *= 1.0 + (tone - 0.5) * 0.05 * (1.0 - smoothstep(1.0, 4.0, pixel));
-        albedo *= 0.92 + 0.16 * fbm(vec3(uv * vec2(0.021, 0.009), 1.0), pixel * 0.021);
+        // Everything here comes from where in the city a place is, and nothing from which way it faces. On a
+        // round surface that changes with every pixel, and so would the pattern.
+        if (even) {
+            float tone = hash21(floor(uv / vec2(37.0, 18.5)) + (flatways ? 3.0 : a.x > a.z ? 17.0 : 31.0));
+            albedo *= 1.0 + (tone - 0.5) * 0.05 * (1.0 - smoothstep(1.0, 4.0, pixel));
+        }
+        albedo *= 0.92 + 0.16 * fbm(W * vec3(0.021, 0.009, 0.021) + 1.0, near * 0.021);
         // Rain that never fell here: water has run down from every ledge.
-        if (!flatways) albedo *= 0.90 + 0.20 * fbm(vec3(uv.x * 0.35, uv.y * 0.006, 2.0), px.x * 0.35);
+        albedo *= mix(1.0, 0.90 + 0.20 * fbm(W * vec3(0.35, 0.006, 0.35) + 2.0, near * 0.35), smoothstep(0.9, 0.6, a.y));
         vec2 side = vec2(0.0);
         float joints = 0.0, own = 0.5;
         if (material == STREET && flatways) {
@@ -127,6 +133,8 @@ void main() {
             // The stones of an arch all point to its middle.
             float rise = shape == ARCH ? -inHalf.y : 0.10 * inHalf.y, size = inHalf.x;
             vec2 from = vec2(inLocal.x, inLocal.y - rise);
+            // One that is taller than wide is measured as if it were round.
+            if (shape == ROUND) from.y *= inHalf.x / inHalf.y;
             float r = length(from), inner = (shape == ARCH ? 0.86 : 0.74) * size, ring = shape == ARCH ? size : inner * 1.22;
             if (from.y > 0.0 && r < ring) {
                 float along = atan(from.x, from.y) * inner, step_ = inner * 3.14159 / (size > 60.0 ? 29.0 : 17.0);
@@ -157,6 +165,8 @@ void main() {
         lean += (T * side.x + B * side.y) * (even ? 1.0 : 0.0) * 0.75;
         albedo *= 1.0 - 0.55 * joints;
         open = 1.0 - 0.6 * joints;
+        // No polish reaches into a joint. It would draw bright threads that come and go.
+        polish *= 1.0 - joints;
         if (dressed) {
             // Finer stone, rubbed smooth.
             albedo *= 1.04;
@@ -166,14 +176,15 @@ void main() {
             // Dressed with a point, and the sand shows where that has worn.
             vec3 at = inLocal + seed * 97.0;
             float close = 1.0 - smoothstep(0.05, 0.25, near);
-            float wear = fbm(at * 1.1, near * 1.1), sand = fbm(at * 30.0, near * 30.0) - 0.5;
-            albedo *= 1.0 + close * ((wear - 0.5) * 0.18 + sand * (0.15 + 0.5 * sat(wear * 2.4 - 0.9)));
+            // Only so much sand that nobody sees where it ends, or a patch of it would walk along with you.
+            float wear = fbm(at * 1.1, near * 1.1), sand = fbm(at * 12.0, near * 12.0) - 0.5;
+            albedo *= 1.0 + close * ((wear - 0.5) * 0.18 + sand * (0.05 + 0.16 * sat(wear * 2.4 - 0.9)));
             polish *= 1.0 - 0.5 * close * sat(wear * 2.0 - 0.7);
             if (near < 0.03 && material != STREET) {
                 // Pits that the light catches.
                 float fine = 1.0 - smoothstep(0.008, 0.03, near);
                 vec3 q = at * 9.0;
-                lean += fine * 0.16 * (vec3(noise3(q), noise3(q + 31.0), noise3(q + 67.0)) - 0.5);
+                lean += fine * 0.07 * (vec3(noise3(q), noise3(q + 31.0), noise3(q + 67.0)) - 0.5);
             }
         }
         if (shape == BLOCK || dressed) {
@@ -189,7 +200,7 @@ void main() {
         // And so it does wherever a district falls apart.
         float spoilt = smoothstep(0.35, 1.0, district.y) * inside;
         sunk = max(sunk, spoilt * 0.85);
-        float stain = sunk > 0.0 ? smoothstep(0.35, 0.65, fbm(vec3(uv.x * 0.05, uv.y * 0.006, 7.0), px.x * 0.05)) : 0.0;
+        float stain = sunk > 0.0 ? smoothstep(0.35, 0.65, fbm(W * vec3(0.05, flatways ? 0.05 : 0.006, 0.05) + 7.0, near * 0.05)) : 0.0;
         albedo *= mix(vec3(1.0), mix(vec3(0.42, 0.40, 0.39), vec3(0.19, 0.18, 0.175), stain), sunk);
         if (material == JASPER) albedo *= mix(vec3(1.0), vec3(1.15, 0.50, 0.42), sunk);
         wet = sunk * mix(0.25, 0.7, stain);
@@ -257,9 +268,23 @@ void main() {
     } else if (material == TIMBER) {
         float grain = fbm(vec3(inLocal.xz * 3.0, inLocal.y * 3.0) * (inHalf.y > max(inHalf.x, inHalf.z) ? vec3(1, 1, 0.05) : vec3(0.3, 0.3, 1)) + seed * 50.0, near * 3.0);
         albedo = vec3(0.150, 0.112, 0.082) * (0.55 + 0.9 * grain);
+        if (shape == DOOR) {
+            // Five planks to a leaf, each from another tree, with the grain running up. Must match `door` in
+            // crates/render/src/masonry.rs.
+            float wide = 0.74 * inHalf.x / 5.0, plank = floor(inLocal.x / wide), up = inLocal.y + inHalf.y;
+            float own = hash21(vec2(plank, seed * 91.0)), shift = own * 40.0;
+            float rings = fbm(vec3(inLocal.x * 9.0 + shift + 0.6 * noise3(vec3(inLocal.xy * vec2(1.5, 0.5), shift)), up * 0.45, shift), near * 9.0);
+            float fibre = fbm(vec3(inLocal.x * 42.0, up * 1.6, shift), near * 42.0);
+            albedo = mix(vec3(0.070, 0.048, 0.033), vec3(0.165, 0.118, 0.080), smoothstep(0.30, 0.70, rings)) * (0.78 + 0.44 * own) * (0.80 + 0.40 * fibre);
+            // Grey and worn at the foot, where the wet comes from, and dark between the planks.
+            albedo = mix(albedo, vec3(0.085, 0.076, 0.068) * (0.7 + 0.6 * fibre), 0.75 * smoothstep(1.3, 0.0, up + 0.9 * rings - 0.3));
+            open = smoothstep(0.30 * inHalf.z, 0.78 * inHalf.z, inLocal.z);
+            albedo *= mix(0.25, 1.0, open);
+            polish = 0.10 * open;
+        }
         vec3 far = inHalf - abs(inLocal);
         float second = min(max(far.x, far.y), min(max(far.y, far.z), max(far.x, far.z)));
-        albedo *= 1.0 + 0.5 * (1.0 - smoothstep(0.02, 0.12 + near, second)) * (1.0 - smoothstep(0.05, 0.3, near));
+        if (shape != DOOR) albedo *= 1.0 + 0.5 * (1.0 - smoothstep(0.02, 0.12 + near, second)) * (1.0 - smoothstep(0.05, 0.3, near));
     } else if (material == IRON) {
         float beaten = near < 0.3 ? fbm(inLocal * 2.6 + seed * 40.0, near * 2.6) : 0.5;
         albedo = mix(vec3(0.055, 0.054, 0.058), vec3(0.105, 0.066, 0.045), smoothstep(0.48, 0.75, beaten));

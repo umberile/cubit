@@ -4,6 +4,8 @@
 //! A frame: shadows -> hiding, if it is on -> scene (4x MSAA, HDR) -> glass -> ambient occlusion -> bloom -> air -> the page over it.
 //! Styles without a sun or glass skip those steps.
 
+#[cfg(test)]
+mod clash;
 mod cull;
 mod gpu;
 mod hands;
@@ -24,7 +26,7 @@ pub use hands::{HandPose, Hands, SEAMS};
 pub use meshes::{solid_shapes, Corner};
 
 pub use gpu::{Fallible, Hardware};
-pub use page::{Align, Face, Page, INK, PAPER};
+pub use page::{Align, Face, Page, DIM, GOLD, PALE};
 
 use ash::vk;
 use bytemuck::{Pod, Zeroable};
@@ -1225,6 +1227,14 @@ impl Renderer {
 
         pass(p.occlusion, t.occlusion_set, of(&t.ao), false, 0.0);
         readable(t.ao.raw);
+        let composite = match look.shafts {
+            Some(shafts) => {
+                pass(shafts, t.occlusion_set, of(&t.shafts), false, 0.0);
+                readable(t.shafts.raw);
+                t.shafts_set
+            }
+            None => t.composite_set,
+        };
         let bright = if look.gilded { 2.0 } else { 1.0 };
         for i in 0..t.bloom.len() {
             let source = if i == 0 { t.color_set } else { t.bloom_sets[i - 1] };
@@ -1240,9 +1250,9 @@ impl Renderer {
 
         let finish = |target: (vk::Image, vk::ImageView, vk::Extent2D)| {
             match &t.picture {
-                None => pass(look.air, t.composite_set, target, false, 0.0),
+                None => pass(look.air, composite, target, false, 0.0),
                 Some((picture, set)) => {
-                    pass(look.air, t.composite_set, of(picture), false, 0.0);
+                    pass(look.air, composite, of(picture), false, 0.0);
                     readable(picture.raw);
                     pass(p.stretch, *set, target, false, 0.0);
                 }

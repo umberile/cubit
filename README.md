@@ -36,6 +36,8 @@ The first build takes a few minutes. Part of that is carving the statues.
 
 ## Controls
 
+These are the usual keys. Those for walking, hands, lamp, aiming, sound and flying can be changed in the menu, under *Keys*.
+
 | | |
 |---|---|
 | Click | Start looking around |
@@ -60,7 +62,11 @@ A fall of more than about seven meters breaks you. You wake up where you landed,
 
 If you fall out of the city, you wake at the last cage you used.
 
-In the menu, use the mouse, or the arrow keys and Enter. Your choices are kept in `settings.txt` next to the program. Delete it to start over. If the game runs slowly, lower the resolution first.
+In the menu, use the mouse, or the arrow keys and Enter. Your choices, keys included, are kept in `settings.txt` next to the program. Delete it to start over.
+
+To change a key, choose its line under *Keys* and press the new one, which can also be a button of the mouse. If it already does something else, the two change places. Esc leaves it as it was. Keys are named as they are on an English keyboard: what counts is where a key is, and not what is printed on it. Esc, the numbers and the F keys always do the same.
+
+If the game runs slowly, lower the resolution first.
 
 The style, frame rate, GPU time, position, the state of the district and what is left in its orb are in the title bar. A new style takes a moment to load, and the old one stays until it is ready. If it has a wall or nothing at all where you stand, you wake at your last cage.
 
@@ -90,4 +96,4 @@ The city is generated, and it has to be identical for everyone. Tests fingerprin
 
 ## License
 
-The code is free software under the [GNU GPL, version 3](LICENSE). The letters are the [Fell types](LICENSE-FONTS.txt), digitized by Igino Marini, under the SIL Open Font License. The story, writing, pictures and audio are not: see [LICENSE-CONTENT.md](LICENSE-CONTENT.md).
+The code is free software under the [GNU GPL, version 3](LICENSE). The letters are [Cinzel and Marcellus](LICENSE-FONTS.txt), both under the SIL Open Font License. The story, writing, pictures and audio are not: see [LICENSE-CONTENT.md](LICENSE-CONTENT.md).

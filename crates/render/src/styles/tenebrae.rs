@@ -5,7 +5,7 @@
 //! (see `masonry.rs`).
 
 use super::{engraving, monolith, spirv, Look};
-use crate::masonry::{archway, fluted, jamb, moulding, ring, squared, turned, Profile};
+use crate::masonry::{archway, door, fluted, handrail, hinges, jamb, moulding, ring, squared, turned, Profile};
 use crate::meshes::{Meshes, ShapeSet};
 use cubit_world::Shape;
 
@@ -18,11 +18,14 @@ const BALUSTER: Shape = Shape(20);
 const FLUTED: Shape = Shape(21);
 const JAMB: Shape = Shape(22);
 const RAIL: Shape = Shape(23);
+const DOOR: Shape = Shape(24);
+const HINGES: Shape = Shape(25);
 
 pub fn look() -> Look {
     Look {
         surface: spirv!("tenebrae_surface.frag"),
         air: spirv!("tenebrae_air.frag"),
+        shafts: Some(spirv!("tenebrae_shafts.frag")),
         hand: Some(spirv!("tenebrae_hand.frag")),
         shapes,
         ..engraving::look()
@@ -55,7 +58,7 @@ fn shapes(m: &mut Meshes, set: &mut ShapeSet) {
     set.define_far(m, Shape::ARCH, |m| ring(m, 32, false));
     set.define(m, FLUTED, |m| fluted(m, 24, 6));
     set.define_far(m, FLUTED, |m| fluted(m, 24, 2));
-    for (shape, build) in [(PLINTH, squared as fn(&mut Meshes, &Profile)), (CORNICE, moulding), (RAIL, moulding)] {
+    for (shape, build) in [(PLINTH, squared as fn(&mut Meshes, &Profile)), (CORNICE, moulding), (RAIL, handrail)] {
         let profile = match shape {
             PLINTH => plinth,
             CORNICE => cornice,
@@ -64,6 +67,10 @@ fn shapes(m: &mut Meshes, set: &mut ShapeSet) {
         set.define(m, shape, |m| build(m, &profile(5)));
         set.define_far(m, shape, |m| build(m, &profile(1)));
     }
+    set.define(m, DOOR, |m| door(m, true));
+    set.define_far(m, DOOR, |m| door(m, false));
+    set.define(m, HINGES, |m| hinges(m, true));
+    set.define_far(m, HINGES, |m| hinges(m, false));
     set.define(m, BALUSTER, |m| turned(m, &baluster(3), 14));
     set.define_far(m, BALUSTER, |m| turned(m, &Profile::from(0.7, -1.0).line(0.9, -0.4).line(0.45, 0.4).line(0.8, 1.0), 5));
 }
@@ -108,16 +115,16 @@ fn cornice(cuts: usize) -> Profile {
         .line(-1.0, 1.0)
 }
 
-/// (Z, Y). What a hand rests on.
+/// (Z, Y). Half of what a hand rests on.
 fn rail(cuts: usize) -> Profile {
-    Profile::from(-1.0, -1.0)
+    Profile::from(0.0, -1.0)
         .line(0.62, -1.0)
         .line(0.62, -0.55)
         .round_y(0.90, -0.20, cuts)
         .line(1.0, -0.20)
         .line(1.0, 0.45)
         .round_y(0.55, 1.0, cuts)
-        .line(-1.0, 1.0)
+        .line(0.0, 1.0)
 }
 
 /// (Radius, Y).

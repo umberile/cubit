@@ -25,8 +25,17 @@ vec2 quadAverage(vec2 v) {
     return v + dFdyFine(v) * ((int(gl_FragCoord.y) & 1) == 0 ? 0.5 : -0.5);
 }
 
+// Where in its step each pixel looks, from 0 to 1.
+float grain(ivec2 pixel) {
+    // Each pixel of a 2x2 block takes its own quarter of every step.
+    float quarter = float(((pixel.x & 1) << 1) ^ ((pixel.y & 1) * 3));
+    // From block to block the offset follows interleaved gradient noise, whose neighbours differ as
+    // much as they can, so that what grain is left is fine and even.
+    return (quarter + fract(52.9829189 * fract(dot(vec2(pixel >> 1), vec2(0.06711056, 0.00583715))))) / 4.0;
+}
+
 // x: sunlight scattered towards the eye, y: how much of what lies behind still gets through.
-vec2 march(vec3 dir, float dist) {
+vec2 march(vec3 dir, float dist, float jitter) {
     const int STEPS = 24;
     const float DENSITY = 1.0 / 4200.0;
     const int THIN_STEPS = 9;
@@ -34,12 +43,6 @@ vec2 march(vec3 dir, float dist) {
     if (dir.x > 1e-5) to = min(to, F.inward / dir.x);
     if (F.inward < 0.0) from = dir.x < -1e-5 ? F.inward / dir.x : to;
     to = max(to, from);
-    // Each pixel of a 2x2 block takes its own quarter of every step.
-    ivec2 pixel = ivec2(gl_FragCoord.xy);
-    float quarter = float(((pixel.x & 1) << 1) ^ ((pixel.y & 1) * 3));
-    // From block to block the offset follows interleaved gradient noise, whose neighbours differ as
-    // much as they can, so that what grain is left is fine and even.
-    float jitter = (quarter + fract(52.9829189 * fract(dot(vec2(pixel >> 1), vec2(0.06711056, 0.00583715))))) / 4.0;
     // Looking in from the gate, the thin air of the first stretch gets only some of the steps.
     float thick = dir.x < -1e-3 && F.height > 0.0 ? clamp((1400.0 - F.inward) / -dir.x, from, to) : from;
     int thin = thick > from ? THIN_STEPS : 0;
@@ -75,11 +78,11 @@ vec2 airAt(ivec2 at, vec3 dir, float perDepth) {
     }
     float here = texelFetch(depthTex, at, 0).r;
     bool edge = nearest > farthest * 1.25;
-    vec2 before = march(dir, perDepth / max(edge ? nearest : here, 1e-9));
+    vec2 before = march(dir, perDepth / max(edge ? nearest : here, 1e-9), grain(at));
     vec2 behind = before;
     float share = 0.0;
     if (edge) {
-        behind = march(dir, perDepth / max(farthest, 1e-9));
+        behind = march(dir, perDepth / max(farthest, 1e-9), grain(at));
         float middle = (nearest + farthest) * 0.5;
         share = here < middle ? 0.5 : 0.0;
         for (int i = 0; i < 4; i++) {

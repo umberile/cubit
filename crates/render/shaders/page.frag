@@ -24,13 +24,19 @@ void main() {
         int i = at.y * SHEET + at.x;
         outColor.a *= float(push.sheet.at[i >> 2] >> ((i & 3) * 8) & 255u) / 255.0;
     } else if (q.kind == 2) {
-        // The same paper the city is printed on.
-        outColor.rgb *= 1.0 + 0.022 * (cloud(p * vec2(0.35, 0.11)) - 0.5) + 0.014 * (hash(p) - 0.5);
+        // Dark stone, a little lighter at the top, where the light is.
+        vec2 inside = min(p - q.box.xy, q.box.zw - p) - q.gap;
+        float edge = min(inside.x, inside.y);
+        if (edge < 0.0) {
+            float away = clamp(length(min(inside, vec2(0.0))) / max(q.gap, 1.0), 0.0, 1.0);
+            outColor = vec4(vec3(0.0), 0.55 * (1.0 - away) * (1.0 - away));
+        } else {
+            float down = (p.y - q.box.y) / (q.box.w - q.box.y);
+            outColor.rgb *= mix(1.45, 0.85, down) * (1.0 + 0.20 * (cloud(p * 0.012) - 0.5) + 0.12 * (cloud(p * vec2(0.09, 0.05)) - 0.5));
+            // Too little to see, and enough that no steps show.
+            outColor.rgb += (hash(p) - 0.5) / 160.0;
+        }
     } else if (q.kind == 3) {
-        // Upright strokes, as an engraver shades: a darker tone is a wider line.
-        float dark = mix(q.from.x, q.from.y, clamp((p.x - q.box.x) / (q.box.z - q.box.x), 0.0, 1.0));
-        float along = (p.x - q.box.x + 0.16 * (p.y - q.box.y)) / q.gap;
-        float middle = abs(fract(along) - 0.5) * q.gap;
-        outColor.a *= clamp(dark * q.gap * 0.5 - middle + 0.5, 0.0, 1.0);
+        outColor.a *= mix(q.from.x, q.from.y, clamp((p.x - q.box.x) / (q.box.z - q.box.x), 0.0, 1.0));
     }
 }

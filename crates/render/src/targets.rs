@@ -10,6 +10,7 @@ pub const HDR: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
 pub const NORMAL: vk::Format = vk::Format::A2B10G10R10_UNORM_PACK32;
 pub const DEPTH: vk::Format = vk::Format::D32_SFLOAT;
 pub const AO: vk::Format = vk::Format::R8_UNORM;
+pub const SHAFTS: vk::Format = vk::Format::R16G16_SFLOAT;
 pub const BLOOM: vk::Format = vk::Format::B10G11R11_UFLOAT_PACK32;
 pub const SAMPLES: vk::SampleCountFlags = vk::SampleCountFlags::TYPE_4;
 const BLOOM_LEVELS: u32 = 6;
@@ -31,6 +32,7 @@ pub struct StylePipelines {
     pub surface: vk::Pipeline,
     pub glass: Option<vk::Pipeline>,
     pub air: vk::Pipeline,
+    pub shafts: Option<vk::Pipeline>,
     pub hand: Option<vk::Pipeline>,
     pub gilded: bool,
 }
@@ -112,6 +114,10 @@ impl Pipelines {
                         None => None,
                     },
                     air: build(screen, Some(look.air), &[output], Kind::Screen)?,
+                    shafts: match look.shafts {
+                        Some(shader) => Some(build(screen, Some(shader), &[SHAFTS], Kind::Screen)?),
+                        None => None,
+                    },
                     hand: match look.hand {
                         Some(shader) => Some(build(spirv!("hand.vert"), Some(shader), &[HDR, NORMAL], Kind::Scene)?),
                         None => None,
@@ -136,7 +142,7 @@ impl Pipelines {
     }
 
     pub fn destroy(&self, gpu: &Gpu) {
-        let styled = self.styles.iter().flat_map(|s| [Some(s.surface), s.glass, Some(s.air), s.hand]).flatten();
+        let styled = self.styles.iter().flat_map(|s| [Some(s.surface), s.glass, Some(s.air), s.shafts, s.hand]).flatten();
         // SAFETY: the caller has waited for the GPU to go idle.
         unsafe {
             for p in styled.chain([self.shadow, self.occlusion, self.bloom_down, self.bloom_up, self.stretch, self.page]) {
@@ -263,6 +269,8 @@ pub struct Targets {
     pub normal: Image,
     pub depth: Image,
     pub ao: Image,
+    /// Sunlight in the air, and how much gets through it.
+    pub shafts: Image,
     /// The opaque picture, for glass to look through.
     pub behind_color: Image,
     pub behind_depth: Image,
@@ -273,6 +281,8 @@ pub struct Targets {
     pub color_set: vk::DescriptorSet,
     pub bloom_sets: Vec<vk::DescriptorSet>,
     pub composite_set: vk::DescriptorSet,
+    /// The same, with the shafts in place of the normals.
+    pub shafts_set: vk::DescriptorSet,
 }
 
 impl Targets {
@@ -299,6 +309,7 @@ impl Targets {
         let behind_depth =
             gpu.image("depth behind glass", DEPTH, extent, one, U::DEPTH_STENCIL_ATTACHMENT | U::SAMPLED)?;
         let ao = gpu.image("occlusion", AO, extent, one, sampled)?;
+        let shafts = gpu.image("shafts", SHAFTS, extent, one, sampled)?;
         let mut bloom = Vec::new();
         for i in 1..=BLOOM_LEVELS {
             let e = vk::Extent2D { width: (extent.width >> i).max(1), height: (extent.height >> i).max(1) };
@@ -312,7 +323,7 @@ impl Targets {
 
         // SAFETY: the sets only name images owned by this struct, which outlive them.
         unsafe {
-            let count = 5 + BLOOM_LEVELS;
+            let count = 6 + BLOOM_LEVELS;
             let size = vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
                 descriptor_count: count * BINDINGS,
@@ -357,6 +368,7 @@ impl Targets {
                 color_set: set(&[&color])?,
                 bloom_sets: bloom.iter().map(|b| set(&[b])).collect::<Fallible<_>>()?,
                 composite_set: set(&[&color, &depth, &ao, &bloom[0], &normal])?,
+                shafts_set: set(&[&color, &depth, &ao, &bloom[0], &shafts])?,
                 picture: match picture {
                     Some(image) => {
                         let set = set(&[&image])?;
@@ -373,6 +385,7 @@ impl Targets {
                 normal,
                 depth,
                 ao,
+                shafts,
                 behind_color,
                 behind_depth,
                 bloom,
@@ -385,7 +398,7 @@ impl Targets {
     pub fn destroy(self, gpu: &mut Gpu) {
         // SAFETY: guaranteed idle by the caller.
         unsafe { gpu.device.destroy_descriptor_pool(self.descriptors, None) };
-        for i in [self.color_ms, self.normal_ms, self.depth_ms, self.color, self.normal, self.depth, self.ao] {
+        for i in [self.color_ms, self.normal_ms, self.depth_ms, self.color, self.normal, self.depth, self.ao, self.shafts] {
             gpu.free_image(i);
         }
         if let Some((image, _)) = self.picture {

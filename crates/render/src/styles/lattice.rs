@@ -25,6 +25,7 @@ pub fn look() -> Look {
     Look {
         surface: spirv!("lattice_surface.frag"),
         air: spirv!("lattice_air.frag"),
+        shafts: None,
         glass: Some(Glass {
             shader: spirv!("lattice_glass.frag"),
             shapes: &[shape::CLEAR_PRISM, shape::CLEAR_SPIRE, shape::CLEAR_OCTA, shape::CLEAR_SLAB],

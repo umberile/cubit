@@ -3,7 +3,8 @@
 //! What can be chosen comes from `stops.rs` alone, so there is no way to ask for a place that does
 //! not exist.
 
-use cubit_render::{Align, Face, Page, INK, PAPER};
+use crate::menu::{lit, slab, slider};
+use cubit_render::{Align, Face, Page, DIM, GOLD, PALE};
 use cubit_world::city::{truth, DEEP, GATE_HALL, LAST_HALL, STONES};
 use cubit_world::rng::Rng;
 use cubit_world::stops::{corner, stop_foot, Row, Stop, DEEPEST, HIGHEST};
@@ -270,8 +271,8 @@ impl Sheet {
         Act::Nothing
     }
 
-    /// `fast` takes ten steps at once.
-    pub fn key(&mut self, code: KeyCode, repeat: bool, fast: bool) -> Act {
+    /// `fast` takes ten steps at once, and `leave` says that this is the key that opened the sheet.
+    pub fn key(&mut self, code: KeyCode, repeat: bool, fast: bool, leave: bool) -> Act {
         let steps = if fast { 10 } else { 1 };
         match code {
             KeyCode::ArrowUp | KeyCode::KeyW => self.line = (self.line + LINES.len() - 1) % LINES.len(),
@@ -280,7 +281,8 @@ impl Sheet {
             KeyCode::ArrowRight | KeyCode::KeyD => self.nudge(steps),
             _ if repeat => {}
             KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => return self.choose(),
-            KeyCode::Escape | KeyCode::KeyE => return Act::Close,
+            KeyCode::Escape => return Act::Close,
+            _ if leave => return Act::Close,
             _ => {}
         }
         Act::Nothing
@@ -365,29 +367,22 @@ impl Sheet {
         let thin = (1.3 * u).max(1.0);
         let middle = (l + r) * 0.5;
 
-        // The same sheet as the menu's.
-        p.tone([l + 12.0 * u, t + 12.0 * u, r + 12.0 * u, b + 12.0 * u], INK, [0.75, 0.75], (4.5 * u).max(3.0));
-        p.paper([l, t, r, b]);
-        p.frame([l, t, r, b], INK, (3.0 * u).max(1.0));
-        p.frame([l + 7.0 * u, t + 7.0 * u, r - 7.0 * u, b - 7.0 * u], INK, thin);
-        p.text([middle, t + 76.0 * u], "Where to?", Face::Capitals, 56.0 * u, Align::Middle, INK);
-        p.tone([l + 150.0 * u, t + 92.0 * u, middle, t + 97.0 * u], INK, [0.0, 0.9], (4.0 * u).max(3.0));
-        p.tone([middle, t + 92.0 * u, r - 150.0 * u, t + 97.0 * u], INK, [0.9, 0.0], (4.0 * u).max(3.0));
+        slab(&mut p, [l, t, r, b], u);
+        p.text([middle, t + 72.0 * u], "Where to?", Face::Capitals, 46.0 * u, Align::Middle, PALE);
+        p.line([l + 110.0 * u, r - 110.0 * u], t + 92.0 * u, thin, GOLD);
         let [side, height, _] = describe(self.here);
-        p.text([middle, t + 126.0 * u], &format!("You are here: {side}."), Face::Italic, 20.0 * u, Align::Middle, INK);
-        p.text([middle, t + 149.0 * u], &format!("{height}."), Face::Italic, 20.0 * u, Align::Middle, INK);
+        p.text([middle, t + 122.0 * u], &format!("You are here: {side}."), Face::Roman, 18.0 * u, Align::Middle, DIM);
+        p.text([middle, t + 146.0 * u], &format!("{height}."), Face::Roman, 18.0 * u, Align::Middle, DIM);
 
         let to = self.chosen();
         for (i, (line, rect)) in LINES.into_iter().zip(lines).enumerate() {
-            // Printed the other way around where you are, and pale where nothing can be done.
-            let here = i == self.line;
-            let (ink, paper) = if here { (PAPER, INK) } else { (INK, PAPER) };
-            if here {
-                p.flat(rect, INK, 1.0);
+            if i == self.line {
+                lit(&mut p, rect, u);
             }
-            let ink = if self.works(line) { ink } else { std::array::from_fn(|i| 0.45 * ink[i] + 0.55 * paper[i]) };
+            // Pale where something can be done.
+            let ink = if self.works(line) { PALE } else { DIM.map(|c| c * 0.7) };
             let foot = rect[1] + 29.0 * u;
-            let mut write = |x: f32, text: &str, align| p.text([x, foot], text, Face::Roman, 26.0 * u, align, ink);
+            let mut write = |x: f32, text: &str, align| p.text([x, foot], text, Face::Roman, 23.0 * u, align, ink);
             let (left, right) = (rect[0] + 12.0 * u, rect[2] - 12.0 * u);
             let value = match line {
                 Line::Side => {
@@ -396,9 +391,9 @@ impl Sheet {
                     for (n, name) in SIDES.into_iter().enumerate() {
                         let from = sides[0] + step * n as f32;
                         let chosen = n as i32 == self.side;
-                        p.text([from + step * 0.5, foot], name, Face::Roman, 26.0 * u, Align::Middle, ink);
+                        p.text([from + step * 0.5, foot], name, Face::Roman, 23.0 * u, Align::Middle, if chosen { PALE } else { DIM });
                         if chosen {
-                            p.frame([from + 6.0 * u, rect[1] + 6.0 * u, from + step - 6.0 * u, rect[3] - 6.0 * u], ink, (2.0 * u).max(1.0));
+                            p.line([from + 10.0 * u, from + step - 10.0 * u], rect[3] - 7.0 * u, (2.0 * u).max(1.0), GOLD);
                         }
                     }
                     continue;
@@ -434,16 +429,8 @@ impl Sheet {
             };
             write(right, &value, Align::Right);
             let Some((least, steps)) = self.range(line) else { continue };
-            let (top, low) = (rect[1] + 14.0 * u, rect[3] - 14.0 * u);
-            let place = |v: i32| bar[0] + (bar[1] - bar[0]) * (v - least) as f32 / steps.max(1) as f32;
-            // Down and out it is dark, as it is there.
-            let dark = match line {
-                Line::Hall => [0.25, 0.25],
-                Line::Height => [0.95, 0.05],
-                _ => [0.8, 0.05],
-            };
-            p.tone([bar[0], top, bar[1], low], ink, dark, (5.0 * u).max(3.0));
-            p.frame([bar[0], top, bar[1], low], ink, thin);
+            let y = (rect[1] + rect[3]) * 0.5;
+            let share = |v: i32| (v - least) as f32 / steps.max(1) as f32;
             // Where the gates are.
             let gates: &[i32] = match line {
                 Line::Hall => &[-GATE_HALL, 0, GATE_HALL],
@@ -451,27 +438,24 @@ impl Sheet {
                 _ => &[],
             };
             for g in gates {
-                let x = place(*g);
-                p.flat([x - u, top - 5.0 * u, x + u, low + 5.0 * u], ink, 1.0);
+                let x = bar[0] + (bar[1] - bar[0]) * share(*g);
+                p.flat([x - thin * 0.5, y - 9.0 * u, x + thin * 0.5, y + 9.0 * u], GOLD, 0.8);
             }
-            let at = place(self.get(line));
-            let knob = [at - 4.5 * u, top - 5.0 * u, at + 4.5 * u, low + 5.0 * u];
-            p.flat(knob, paper, 1.0);
-            p.frame(knob, ink, (2.0 * u).max(1.0));
+            slider(&mut p, bar, y, share(self.get(line)), u);
         }
 
-        p.frame([wl, wt, wr, wb], INK, thin);
+        p.frame([wl, wt, wr, wb], GOLD.map(|c| c * 0.35), thin);
         for (i, text) in describe(to).iter().enumerate() {
-            p.text([middle, wt + (34.0 + 30.0 * i as f32) * u], text, Face::Roman, 24.0 * u, Align::Middle, INK);
+            p.text([middle, wt + (34.0 + 30.0 * i as f32) * u], text, Face::Roman, 21.0 * u, Align::Middle, PALE);
         }
-        p.tone([wl + 60.0 * u, wt + 109.0 * u, wr - 60.0 * u, wt + 113.0 * u], INK, [0.5, 0.5], (4.0 * u).max(3.0));
+        p.line([wl + 120.0 * u, wr - 120.0 * u], wt + 111.0 * u, thin, GOLD);
         let km = distance(self.here, to);
         let far = match to == self.here {
             true => "This is where you are".into(),
             false => format!("{} from here, a sleep of {:.0} seconds", kilometres(km), sleep(km)),
         };
-        p.text([middle, wt + 142.0 * u], &far, Face::Italic, 25.0 * u, Align::Middle, INK);
-        p.text([middle, b - 24.0 * u], &self.hint(), Face::Italic, 19.0 * u, Align::Middle, INK);
+        p.text([middle, wt + 141.0 * u], &far, Face::Roman, 21.0 * u, Align::Middle, DIM);
+        p.text([middle, b - 22.0 * u], &self.hint(), Face::Roman, 16.5 * u, Align::Middle, DIM);
         p
     }
 }
@@ -480,7 +464,7 @@ impl Sheet {
 pub fn dream(km: f64, [w, h]: [f32; 2]) -> Page {
     let u = (h / 900.0).min(w / 620.0);
     let mut p = Page::default();
-    p.text([w * 0.5, h * 0.5], &kilometres(km), Face::Italic, 34.0 * u, Align::Middle, PAPER);
+    p.text([w * 0.5, h * 0.5], &kilometres(km), Face::Roman, 30.0 * u, Align::Middle, DIM);
     p
 }
 
@@ -593,7 +577,7 @@ mod tests {
                     s.wheel(luck.range(-3.0, 3.0) as f64, luck.chance(0.5));
                     Act::Nothing
                 }
-                _ => s.key(keys[luck.below(keys.len() as u32) as usize], false, luck.chance(0.5)),
+                _ => s.key(keys[luck.below(keys.len() as u32) as usize], false, luck.chance(0.5), luck.chance(0.1)),
             };
             let to = if let Act::Go(to) = act { to } else { s.chosen() };
             assert!(stop_foot(to).is_some(), "{to:?}");
@@ -608,30 +592,30 @@ mod tests {
         let mut s = sheet();
         let go = |s: &mut Sheet, l: Line| {
             while s.line != line(l) {
-                s.key(KeyCode::ArrowDown, false, false);
+                s.key(KeyCode::ArrowDown, false, false, false);
             }
         };
         go(&mut s, Line::Go);
-        assert_eq!(s.key(KeyCode::Enter, false, false), Act::Nothing, "already there");
+        assert_eq!(s.key(KeyCode::Enter, false, false, false), Act::Nothing, "already there");
         go(&mut s, Line::Side);
-        s.key(KeyCode::ArrowRight, false, false);
+        s.key(KeyCode::ArrowRight, false, false, false);
         go(&mut s, Line::Hall);
-        s.key(KeyCode::ArrowLeft, false, true);
-        s.key(KeyCode::ArrowLeft, false, false);
+        s.key(KeyCode::ArrowLeft, false, true, false);
+        s.key(KeyCode::ArrowLeft, false, false, false);
         assert_eq!(s.chosen(), Stop { side: 1, level: 0, hall: 11, g: 128 }, "left is left");
         go(&mut s, Line::Height);
         for _ in 0..200 {
-            s.key(KeyCode::KeyD, true, false);
+            s.key(KeyCode::KeyD, true, false, false);
         }
         assert_eq!(s.chosen().level, 155);
-        s.key(KeyCode::Enter, false, false);
-        assert_eq!(s.key(KeyCode::Enter, false, false), Act::Go(s.chosen()), "twice Enter is enough");
+        s.key(KeyCode::Enter, false, false, false);
+        assert_eq!(s.key(KeyCode::Enter, false, false, false), Act::Go(s.chosen()), "twice Enter is enough");
         go(&mut s, Line::Corner);
-        s.key(KeyCode::Enter, false, false);
+        s.key(KeyCode::Enter, false, false, false);
         assert_eq!((s.chosen().side, s.chosen().hall), (0, -11));
         go(&mut s, Line::Wherever);
-        assert!(matches!(s.key(KeyCode::Enter, false, false), Act::Go(to) if to != s.here));
-        assert_eq!(s.key(KeyCode::Escape, false, false), Act::Close);
+        assert!(matches!(s.key(KeyCode::Enter, false, false, false), Act::Go(to) if to != s.here));
+        assert_eq!(s.key(KeyCode::Escape, false, false, false), Act::Close);
     }
 
     #[test]
@@ -639,17 +623,17 @@ mod tests {
         let mut s = sheet();
         s.line = line(Line::Inward);
         for _ in 0..30 {
-            s.key(KeyCode::ArrowRight, false, true);
+            s.key(KeyCode::ArrowRight, false, true, false);
         }
         let far = s.chosen().g;
         assert!(far > 3000);
         s.line = line(Line::Hall);
         for _ in 0..6 {
-            s.key(KeyCode::ArrowLeft, false, true);
+            s.key(KeyCode::ArrowLeft, false, true, false);
         }
         assert!(s.hall == LAST_HALL && s.chosen().g < 430);
         for _ in 0..46 {
-            s.key(KeyCode::ArrowRight, false, false);
+            s.key(KeyCode::ArrowRight, false, false, false);
         }
         assert_eq!((s.hall, s.chosen().g), (0, far));
     }

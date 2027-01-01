@@ -1,9 +1,16 @@
 //! Pictures without a window: for checking changes, and for machines with no screen.
 
-use crate::{camera::Camera, lamp, menu::Menu, settings::Settings, streamer::Streamer, window::EXPOSURE, window::FOV_Y};
+use crate::{camera::Camera, lamp, menu::{Leaf, Menu}, travel::Sheet, settings::Settings, streamer::Streamer, window::EXPOSURE, window::FOV_Y};
 use cubit_render::{Hands, Page, Renderer, Stats, View};
 use cubit_world::{Edits, Power, Style};
 use std::{fs::File, io::BufWriter, sync::Arc, time::Duration};
+
+/// What can lie over the picture.
+#[derive(Clone, Copy, Debug)]
+pub enum Open {
+    Menu(Leaf),
+    Sheet,
+}
 
 pub struct Shot<'a> {
     pub path: &'a str,
@@ -18,15 +25,15 @@ pub struct Shot<'a> {
     /// As if the camera were turning that many radians per second.
     pub turning: f32,
     pub hands: Option<Hands>,
-    /// With the menu open.
-    pub menu: bool,
+    /// With something open.
+    pub open: Option<Open>,
     /// Leaving out what is behind walls.
     pub hiding: bool,
     pub settings: Settings,
 }
 
 pub fn take(shot: Shot) -> Result<(), String> {
-    let Shot { path, size: (width, height), camera, style, edits, power, lamp, turning, hands, menu, hiding, settings } = shot;
+    let Shot { path, size: (width, height), camera, style, edits, power, lamp, turning, hands, open, hiding, settings } = shot;
     let mut renderer = Renderer::offscreen(width, height)?;
     renderer.set_resolution(settings.resolution());
     if hiding {
@@ -59,7 +66,12 @@ pub fn take(shot: Shot) -> Result<(), String> {
             renderer.render(&away, &Page::default())?;
         }
     }
-    let page = if menu { Menu::new([-1.0; 2]).page(&settings, [width as f32, height as f32]) } else { Page::default() };
+    let size = [width as f32, height as f32];
+    let page = match open {
+        Some(Open::Menu(leaf)) => Menu::at(leaf).page(&settings, size),
+        Some(Open::Sheet) => Sheet::new(cubit_world::stops::Row::of(0, 0, 0).expect("the first hall").stop(0), [-1.0; 2], 0).page(size),
+        None => Page::default(),
+    };
     renderer.render(&View { position: camera.position, forward: camera.forward(), fov_y: FOV_Y, hands, ..away }, &page)?;
     let pixels = renderer.capture().expect("offscreen renderers can be captured");
 

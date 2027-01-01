@@ -9,6 +9,7 @@ plan, so they can be compared from the same spot, and swapped while you stand in
 | `crates/render/src/styles/<name>.rs` | `Look`: the sun, glass, and the style's own meshes |
 | `crates/render/shaders/<name>/surface.frag` | Materials and light on surfaces |
 | `crates/render/shaders/<name>/air.frag` | Fog, sky, post-processing, output |
+| `crates/render/shaders/<name>/shafts.frag` | Optional: sunlight in the air, found before `air.frag` reads it |
 | `crates/render/shaders/<name>/glass.frag` | Optional: see-through materials |
 
 A style can build on another. Refined Engraving uses Engraving's pieces, meshes and shaders, with

@@ -332,6 +332,7 @@ What falls into the lamp's map and the two nearest shadow maps is chosen piece b
 - **At once.** A change is checked against your body and then applied in the same frame, for your feet and for the picture. It is refused if you stand on the thing, hold on to it or are in its way.
 - **The save** is `city.txt`, plain text with one line for each change. A line that cannot be read costs only itself. So is every district and every orb that is not as it was made. A program from before there were any says that the file is newer and leaves it alone.
 - **Nothing is ever lost.** A file that cannot be read, or is from a newer version, is never written over. A file is copied before it is replaced by one that holds less. Writing goes to a second file, which then takes the place of the first.
+- **No two faces share a place.** Large pieces of neighbouring cells overlap so that no light leaks between them, and where they do, `settle` in `tenebrae.rs` keeps their faces at least half a centimetre apart. Otherwise the graphics card picks another one in every pixel, and they flicker. `clash.rs` in `crates/render` looks for it in everything from a gate to 40 stadia inward.
 - **The generator has a version**, `GENERATOR` in `edits.rs`. Tests fingerprint the city. When parts move or disappear the version goes up, and a save from before keeps every change whose part still exists.
 
 ### Light
@@ -339,12 +340,15 @@ What falls into the lamp's map and the two nearest shadow maps is chosen piece b
 The city has no sun. Its light falls from the centre, as one distant light with real shadows. Nothing that casts a shadow moves yet, so the shadow maps are kept between frames (`shadows.rs`). Angels will need their own, drawn on top. The renderer works out how light a surface is, and the last pass turns that into the width of its lines.
 
 - *Now*: the distant light and its shadows, ambient light, screen-space occlusion, haze, and the player's lamp, which casts shadows of its own. Its map is drawn anew in every frame, because the lamp is carried.
+- *In the air*: sunlight in the haze is found in a pass of its own (`shafts.frag`), where every pixel of a 4x4 block looks at other depths, and then averaged over the block. A pattern that stays on the screen while the city moves behind it makes solid stone seem to crawl.
 - *Now, too*: every light belongs to a cell of a district, and goes out with it (`district.glsl`). A dark district gets a little light from its neighbours.
 - *Later*: a volume of light probes, so that light comes around corners; fog that responds to local lights; real refraction in gems. Ray tracing only as an option.
 
 ### Menu and writing
 
-The menu is a printed sheet laid over the city: paper and ink, set in the Fell types of the 17th century, with sliders shaded like engraving. Where you are is printed the other way around, so gold and crimson keep their meanings. The city stays visible beside it, because the best way to judge brightness is to look at it. `page.rs` in `crates/render` draws writing, boxes and tones, and is meant for all later writing too.
+The menu is a slab of dark stone in front of the city, lettered like an inscription: Cinzel for titles, Marcellus for the rest, pale on black. Gold shows where you are and how far a slider is, and crimson is not used at all, because it means something. The city stays visible beside it, because the best way to judge brightness is to look at it. `page.rs` in `crates/render` draws writing, slabs and lines, and is meant for all later writing too.
+
+What a key does is decided in `keys.rs` in `crates/game`, and everything that names a key on the screen asks there, so a changed key is never called by its old name. No two actions share one.
 
 A resolution below 100% draws the whole picture smaller and stretches it. Writing is laid over it afterwards and stays sharp.
 

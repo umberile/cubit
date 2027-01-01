@@ -9,6 +9,7 @@ pub fn look() -> Look {
     Look {
         surface: spirv!("monolith_surface.frag"),
         air: spirv!("monolith_air.frag"),
+        shafts: None,
         glass: None,
         // High in the south-east: it rakes the outer wall, and crosses the nave from left to
         // right for someone walking in. The generator cuts its openings for this direction.

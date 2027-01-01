@@ -25,6 +25,8 @@ pub struct Look {
     pub surface: &'static [u8],
     /// The last pass: reads colour, depth, occlusion, bloom and normals, and writes the screen.
     pub air: &'static [u8],
+    /// Finds the sunlight in the air, before `air` reads it in place of the normals.
+    pub shafts: Option<&'static [u8]>,
     /// Draws some shapes after everything else, with the finished opaque picture to look through.
     pub glass: Option<Glass>,
     /// Shades the player's hands. Only the style the game is made in has any.

@@ -9,15 +9,45 @@ layout(set = 0, binding = 0) uniform sampler2D colorTex;
 layout(set = 0, binding = 1) uniform sampler2D depthTex;
 layout(set = 0, binding = 2) uniform sampler2D aoTex;
 layout(set = 0, binding = 3) uniform sampler2D bloomTex;
+layout(set = 0, binding = 4) uniform sampler2D shaftsTex;
 layout(location = 0) in vec2 inUv;
 layout(location = 0) out vec4 outColor;
 
-// How thick the air is, metres inward and above the street. Thinner near the gate, where it leaks.
-float thickness(float x, float y) {
-    return mix(1.8, mix(0.10, 0.70, smoothstep(500.0, 3200.0, x)), smoothstep(-160.0, 0.0, y));
-}
-float lightAt(float x) { return litAt(x); }
+#include "tenebrae/thickness.glsl"
 #include "monolith/march.glsl"
+
+// What `shafts.frag` found, averaged over one period of its pattern, so that nothing is left of it. Where
+// something stands in front of something far away, each has air of its own, and they are mixed by how much
+// of the neighbourhood lies at each.
+vec2 shaftsAt(ivec2 at, float here) {
+    ivec2 limit = textureSize(depthTex, 0) - 1;
+    float d[16], nearest = 0.0, farthest = 1e9;
+    vec2 v[16];
+    for (int i = 0; i < 16; i++) {
+        ivec2 q = clamp(at + ivec2(i & 3, i >> 2) - 2, ivec2(0), limit);
+        d[i] = texelFetch(depthTex, q, 0).r;
+        v[i] = texelFetch(shaftsTex, q, 0).rg;
+        nearest = max(nearest, d[i]);
+        farthest = min(farthest, d[i]);
+    }
+    if (nearest <= farthest * 1.25) {
+        vec2 sum = vec2(0.0);
+        for (int i = 0; i < 16; i++) sum += v[i];
+        return sum / 16.0;
+    }
+    float middle = (nearest + farthest) * 0.5;
+    vec3 front = vec3(0.0), behind = vec3(0.0);
+    for (int i = 0; i < 16; i++) {
+        if (d[i] < middle) behind += vec3(v[i], 1.0); else front += vec3(v[i], 1.0);
+    }
+    float share = here < middle ? 0.5 : 0.0;
+    for (int i = 0; i < 4; i++) {
+        ivec2 side = ivec2((i & 1) * 2 - 1, 0);
+        ivec2 q = clamp(at + (i < 2 ? side : side.yx), ivec2(0), limit);
+        share += texelFetch(depthTex, q, 0).r < middle ? 0.125 : 0.0;
+    }
+    return mix(front.xy / max(front.z, 1.0), behind.xy / max(behind.z, 1.0), share);
+}
 
 // Keeps its colours up into the lights, and its darks open.
 vec3 tonemap(vec3 x) {
@@ -42,7 +72,7 @@ void main() {
         vec2 v = smoothed(at, depth);
         color = color * mix(0.30, 1.0, v.x) + v.y * v.x * 0.30 * vec3(1.0, 0.94, 0.85);
     }
-    vec2 air = airAt(at, dir, F.near * length(ray));
+    vec2 air = shaftsAt(at, depth);
     float west = sat(-dir.x * 0.5 + 0.5), toSun = dot(dir, F.sun);
     float phase = 0.30 * (1.0 + 0.3 * toSun + 0.3 * toSun * toSun);
     // Air that no sun reaches still holds the glow from the heart of the city.

@@ -6,6 +6,7 @@ mod camera;
 mod changes;
 mod ears;
 mod hands;
+mod keys;
 mod lamp;
 mod log;
 mod menu;
@@ -46,6 +47,8 @@ cubit
         --turning 60         as if the camera were turning, in degrees per second
         --no-lamp            put out the lamp
         --menu               with the menu open
+        --keys               with the page of keys open
+        --travel             with the sheet of a cage open
         --brightness 150     in percent, and the same for --resolution
         --city FILE          with what was changed in a save, and from where it was made
         --hands POSE         show your hands: idle, run, fall, climb, look
@@ -68,7 +71,8 @@ fn run() -> Result<(), String> {
     let mut size = None;
     let mut lamp = true;
     let mut hands = None;
-    let (mut flying, mut measure, mut menu, mut hiding) = (false, false, false, false);
+    let (mut flying, mut measure, mut hiding) = (false, false, false);
+    let mut open = None;
     // Whether to start where a save ends.
     let mut resume = true;
     let mut city = None;
@@ -155,7 +159,9 @@ fn run() -> Result<(), String> {
                 let text = value("degrees per second")?;
                 turning = text.parse::<f32>().map_err(|_| format!("{text} is not a number\n\n{HELP}"))?.to_radians();
             }
-            "--menu" => menu = true,
+            "--menu" => open = Some(shot::Open::Menu(menu::Leaf::Settings)),
+            "--keys" => open = Some(shot::Open::Menu(menu::Leaf::Keys)),
+            "--travel" => open = Some(shot::Open::Sheet),
             "--brightness" | "--resolution" => {
                 let text = value("a number")?;
                 let number = text.parse().map_err(|_| format!("{text} is not a number\n\n{HELP}"))?;
@@ -197,7 +203,7 @@ fn run() -> Result<(), String> {
             }
             let (edits, power) = (std::sync::Arc::new(city.edits), city.power);
             let hands = hands.map(|d| hands::Wounds::with(gold, wounds).on(hands::Motion::new(d).poses(0.0, 0.0, d)));
-            shot::take(shot::Shot { path: &path, size: size.unwrap_or((1920, 1080)), camera, style, edits, power, lamp, turning, hands, menu, hiding, settings })
+            shot::take(shot::Shot { path: &path, size: size.unwrap_or((1920, 1080)), camera, style, edits, power, lamp, turning, hands, open, hiding, settings })
         }
         None if city.is_some() => Err("--city goes with --shot. The game itself reads city.txt beside the program.".into()),
         None => {

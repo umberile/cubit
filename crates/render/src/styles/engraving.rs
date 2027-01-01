@@ -30,6 +30,7 @@ pub fn look() -> Look {
     Look {
         surface: spirv!("engraving_surface.frag"),
         air: spirv!("engraving_air.frag"),
+        shafts: None,
         glass: None,
         // High and far down the nave, a little to the south: light rakes along the northern wall.
         hand: None,

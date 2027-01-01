@@ -33,7 +33,7 @@ One scene and seven 3D styles you can switch between while standing in it: Basil
 - Measured on real graphics cards, and made fast enough on the slowest one we support
 - ~~The lamp casts shadows~~ Done
 - ~~First sound: breath, footsteps, the chord~~ Done. These are stand-ins, good enough to build with, and will be replaced
-- ~~Settings: brightness, field of view, resolution, mouse, volume~~ Done
+- ~~Settings: brightness, field of view, resolution, mouse, keys, volume~~ Done
 
 **Done when** walking from the street down into the dark is frightening without any enemies.
 

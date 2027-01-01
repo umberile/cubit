@@ -7,7 +7,8 @@ use crate::log;
 use crate::player::Player;
 use crate::save::{Found, Keeper, Save};
 use crate::solid::Hindrance;
-use cubit_render::{Align, Face, Page, INK, PAPER};
+use crate::keys::{Action, Keys};
+use cubit_render::{Align, Face, Page, DIM, PALE};
 use cubit_sound::Cue;
 use cubit_world::edits::Verb;
 use cubit_world::power::{self, News, Near, Power, LIVING};
@@ -17,7 +18,6 @@ use glam::{DVec3, IVec3};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use winit::keyboard::KeyCode;
 
 /// How far you can reach, in metres from the eye.
 const REACH: f32 = 30.0;
@@ -136,9 +136,13 @@ impl Changes {
     }
 
     /// For whoever has never been here. Nothing else on the screen says what can be done.
-    pub fn greet(&mut self) {
+    pub fn greet(&mut self, keys: &Keys) {
         if self.notice.is_none() && self.now.wounds.is_none() && self.keeper.is_saving() {
-            self.say("A cage behind you goes anywhere. Hold the right mouse button to aim.");
+            let aim = match keys.name(Action::Aim) {
+                "Right mouse" => "the right mouse button",
+                other => other,
+            };
+            self.say(&format!("A cage behind you goes anywhere. Hold {aim} to aim."));
         }
     }
 
@@ -207,13 +211,13 @@ impl Changes {
         self.kept = (self.now.feet, Instant::now());
     }
 
-    /// What a key does while you aim.
-    pub fn verb(code: KeyCode) -> Option<Verb> {
-        match code {
-            KeyCode::KeyB => Some(Verb::Break),
-            KeyCode::KeyC => Some(Verb::Seal),
-            KeyCode::KeyR => Some(Verb::LetDown),
-            KeyCode::KeyT => Some(Verb::Rebuild),
+    /// What an action does to what you aim at.
+    pub fn verb(action: Action) -> Option<Verb> {
+        match action {
+            Action::Break => Some(Verb::Break),
+            Action::Seal => Some(Verb::Seal),
+            Action::LetDown => Some(Verb::LetDown),
+            Action::Rebuild => Some(Verb::Rebuild),
             _ => None,
         }
     }
@@ -271,47 +275,46 @@ impl Changes {
     }
 
     /// Lays over the picture what there is to say. `foot` is whether the foot of the page is free.
-    pub fn print(&self, page: &mut Page, [w, h]: [f32; 2], style: Style, flying: bool, foot: bool) {
+    pub fn print(&self, page: &mut Page, [w, h]: [f32; 2], keys: &Keys, style: Style, flying: bool, foot: bool) {
         let u = (h / 900.0).min(w / 720.0);
         let (middle, low) = (w * 0.5, h - 34.0 * u);
         let sheet = |page: &mut Page, wide: f32, low: f32, tall: f32| {
             let rect = [middle - wide * u, low - tall * u, middle + wide * u, low];
-            page.paper(rect);
-            page.frame(rect, INK, (2.0 * u).max(1.0));
+            page.slab(rect, 16.0 * u);
         };
         if let Some((text, _)) = self.notice.as_ref().filter(|(_, since)| since.is_none_or(|s| s.elapsed() < STAYS)) {
             let low = low - 96.0 * u;
             sheet(page, 335.0, low, 44.0);
-            page.text([middle, low - 14.0 * u], text, Face::Italic, 25.0 * u, Align::Middle, INK);
+            page.text([middle, low - 15.0 * u], text, Face::Roman, 21.0 * u, Align::Middle, PALE);
         }
         if !self.aiming || !foot {
             return;
         }
-        // A cross with an open middle, printed on paper, so that it can be seen on ink too.
+        // A cross with an open middle and a dark edge, so that it can be seen on anything.
         let (x, y) = ((w * 0.5).round(), (h * 0.5).round());
         let thin = (1.6 * u).max(1.0).round();
         let long = u.max(0.6);
         let (from, to) = if self.target.is_some() { (4.0 * long, 15.0 * long) } else { (3.0 * long, 8.0 * long) };
-        for (color, more) in [(PAPER, thin), (INK, 0.0)] {
+        for (color, more) in [([0.0; 3], thin), (PALE, 0.0)] {
             for s in [-1.0, 1.0] {
                 let (a, b) = if s < 0.0 { (-to, -from) } else { (from, to) };
                 let half = thin * 0.5 + more;
-                page.flat([x + a - more, y - half, x + b + more, y + half], color, 1.0);
-                page.flat([x - half, y + a - more, x + half, y + b + more], color, 1.0);
+                page.flat([x + a - more, y - half, x + b + more, y + half], color, if more > 0.0 { 0.6 } else { 1.0 });
+                page.flat([x - half, y + a - more, x + half, y + b + more], color, if more > 0.0 { 0.6 } else { 1.0 });
             }
         }
-        let Some((name, rest)) = self.target.and_then(|id| describe(id.kind()?, self.edits.get(id))) else {
+        let Some((name, rest)) = self.target.and_then(|id| describe(id.kind()?, self.edits.get(id), keys)) else {
             let why = match style {
-                _ if flying => "You have no hands out here. V takes you back to them.",
-                style if style.is_whole() => "Nothing within reach can be changed.",
-                _ => "Nothing can be changed in this style.",
+                _ if flying => format!("You have no hands out here. {} takes you back to them.", keys.name(Action::Leave)),
+                style if style.is_whole() => "Nothing within reach can be changed.".into(),
+                _ => "Nothing can be changed in this style.".into(),
             };
             sheet(page, 265.0, low, 44.0);
-            return page.text([middle, low - 14.0 * u], why, Face::Italic, 25.0 * u, Align::Middle, INK);
+            return page.text([middle, low - 15.0 * u], &why, Face::Roman, 21.0 * u, Align::Middle, PALE);
         };
         sheet(page, 335.0, low, 84.0);
-        page.text([middle, low - 51.0 * u], name, Face::Capitals, 27.0 * u, Align::Middle, INK);
-        page.text([middle, low - 18.0 * u], &rest, Face::Italic, 25.0 * u, Align::Middle, INK);
+        page.text([middle, low - 51.0 * u], name, Face::Capitals, 21.0 * u, Align::Middle, PALE);
+        page.text([middle, low - 18.0 * u], &rest, Face::Roman, 21.0 * u, Align::Middle, DIM);
     }
 }
 
@@ -350,7 +353,7 @@ fn upset(kind: Kind, from: Option<Change>, to: Option<Change>) -> f64 {
 }
 
 /// What it is, and what can be done.
-fn describe(kind: Kind, now: Option<Change>) -> Option<(&'static str, String)> {
+fn describe(kind: Kind, now: Option<Change>, keys: &Keys) -> Option<(&'static str, String)> {
     let name = match (kind, now) {
         (Kind::Statue, None) => "A statue",
         (Kind::Statue, _) => "A broken statue",
@@ -360,13 +363,16 @@ fn describe(kind: Kind, now: Option<Change>) -> Option<(&'static str, String)> {
         (Kind::Gatehouse, None) => "An open gatehouse",
         (Kind::Gatehouse, _) => "A gatehouse, walled up",
     };
-    let verbs = kind.verbs(now).map(|(verb, _)| match (verb, now) {
-        (Verb::Break, _) => "B  break it",
-        (Verb::Seal, _) => "C  wall it up",
-        (Verb::LetDown, _) => "R  let it down",
-        (Verb::Rebuild, Some(Change::Lowered)) => "T  draw it up",
-        (Verb::Rebuild, Some(Change::Sealed)) => "T  open it again",
-        (Verb::Rebuild, _) => "T  rebuild it",
+    let verbs = kind.verbs(now).map(|(verb, _)| {
+        let (key, does) = match (verb, now) {
+            (Verb::Break, _) => (Action::Break, "break it"),
+            (Verb::Seal, _) => (Action::Seal, "wall it up"),
+            (Verb::LetDown, _) => (Action::LetDown, "let it down"),
+            (Verb::Rebuild, Some(Change::Lowered)) => (Action::Rebuild, "draw it up"),
+            (Verb::Rebuild, Some(Change::Sealed)) => (Action::Rebuild, "open it again"),
+            (Verb::Rebuild, _) => (Action::Rebuild, "rebuild it"),
+        };
+        format!("{}:  {does}", keys.name(key))
     });
     Some((name, verbs.collect::<Vec<_>>().join("      ")))
 }
@@ -465,7 +471,8 @@ mod tests {
         assert!(end < -250.0 && low > -0.6, "{end} {low}");
     }
 
-    /// No slit anywhere in the deck that a foot could find.
+    /// No slit anywhere in the deck that a foot could find. The deepest place is the groove where the bevels of
+    /// the street and of its kerb meet, 44 cm.
     #[test]
     fn a_lowered_drawbridge_has_no_holes() {
         let (p, _) = standing(0.0, 148.0, edits(&[(bridge(), Change::Lowered)]));
@@ -474,7 +481,7 @@ mod tests {
                 let from = at(i as f64 - 17.5, 1.0, 46.0 + j as f64 * 0.5);
                 let hit = p.solids.cast(from, Vec3::NEG_Y, 3.0);
                 let down = hit.map_or(f32::MAX, |h| h.0);
-                assert!((0.5..1.35).contains(&down), "{down} m down at {i} {j}");
+                assert!((0.5..1.45).contains(&down), "{down} m down at {i} {j}");
             }
         }
     }
@@ -872,13 +879,13 @@ mod tests {
     fn only_strangers_are_greeted() {
         let f = folder("greeted");
         let mut c = Changes::open(Some(&f));
-        c.greet();
+        c.greet(&Keys::default());
         assert!(c.notice.is_some());
         let camera = Camera::at_view(0);
         c.keep(&Player::at(&camera, Style::PLAYED, c.edits.clone()));
         drop(c);
         let mut c = Changes::open(Some(&f));
-        c.greet();
+        c.greet(&Keys::default());
         assert!(c.notice.is_none());
     }
 

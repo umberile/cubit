@@ -1,4 +1,4 @@
-//! Writing, boxes and tones laid over the finished picture.
+//! Writing, boxes and lines laid over the finished picture.
 //!
 //! A `Page` says what goes where, in pixels from the top left. `Press` turns it into something the GPU
 //! can draw. Letters are cut once per size, so they are always as sharp as the screen.
@@ -7,15 +7,17 @@ use bytemuck::{Pod, Zeroable};
 use fontdue::{Font, FontSettings};
 use std::collections::HashMap;
 
-/// The colours of the sheet, as the screen shows them.
-pub const PAPER: [f32; 3] = [0.928, 0.888, 0.800];
-pub const INK: [f32; 3] = [0.155, 0.135, 0.125];
+/// The colours of whatever is written, as the screen shows them: lit stone, stone in the shade, and gold.
+pub const PALE: [f32; 3] = [0.905, 0.880, 0.830];
+pub const DIM: [f32; 3] = [0.640, 0.610, 0.560];
+pub const GOLD: [f32; 3] = [0.860, 0.690, 0.400];
+/// What it is written on.
+const DARK: [f32; 3] = [0.055, 0.052, 0.050];
 
-/// The Fell types, cut in the 17th century.
+/// Letters as they are cut into stone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Face {
     Roman,
-    Italic,
     /// Small letters are small capitals.
     Capitals,
 }
@@ -45,14 +47,23 @@ impl Page {
         self.items.push(Item::Flat { rect, color: [r, g, b, a], kind: 1, tone: [0.0; 2], gap: 0.0 });
     }
 
-    pub fn paper(&mut self, rect: [f32; 4]) {
-        let [r, g, b] = PAPER;
-        self.items.push(Item::Flat { rect, color: [r, g, b, 1.0], kind: 2, tone: [0.0; 2], gap: 0.0 });
+    /// A dark slab to write on, with a shadow around it that is `soft` pixels wide. The city shows through a little.
+    pub fn slab(&mut self, [l, t, r, b]: [f32; 4], soft: f32) {
+        let (soft, [x, y, z]) = (soft.round(), DARK);
+        let rect = [l - soft, t - soft, r + soft, b + soft];
+        self.items.push(Item::Flat { rect, color: [x, y, z, 0.90], kind: 2, tone: [0.0; 2], gap: soft });
     }
 
-    /// Engraved shading, from one darkness to another.
-    pub fn tone(&mut self, rect: [f32; 4], [r, g, b]: [f32; 3], tone: [f32; 2], gap: f32) {
-        self.items.push(Item::Flat { rect, color: [r, g, b, 1.0], kind: 3, tone, gap });
+    /// From one strength to another, left to right.
+    pub fn fade(&mut self, rect: [f32; 4], [r, g, b]: [f32; 3], tone: [f32; 2]) {
+        self.items.push(Item::Flat { rect, color: [r, g, b, 1.0], kind: 3, tone, gap: 0.0 });
+    }
+
+    /// A line that is strongest in its middle.
+    pub fn line(&mut self, [from, to]: [f32; 2], y: f32, thick: f32, color: [f32; 3]) {
+        let middle = (from + to) * 0.5;
+        self.fade([from, y, middle, y + thick], color, [0.0, 1.0]);
+        self.fade([middle, y, to, y + thick], color, [1.0, 0.0]);
     }
 
     /// An outline, drawn inwards.
@@ -98,7 +109,7 @@ struct Letter {
 }
 
 pub struct Press {
-    fonts: [Font; 3],
+    fonts: [Font; 2],
     letters: HashMap<(Face, char, u32), Letter>,
     pub sheet: Vec<u8>,
     /// Counts changes of the sheet.
@@ -113,9 +124,8 @@ impl Press {
         let font = |bytes: &[u8]| Font::from_bytes(bytes, FontSettings { scale: 48.0, ..Default::default() }).expect("the fonts are part of the program");
         Press {
             fonts: [
-                font(include_bytes!("../fonts/fell.ttf")),
-                font(include_bytes!("../fonts/fell-italic.ttf")),
-                font(include_bytes!("../fonts/fell-capitals.ttf")),
+                font(include_bytes!("../fonts/marcellus.ttf")),
+                font(include_bytes!("../fonts/cinzel.ttf")),
             ],
             letters: HashMap::new(),
             sheet: vec![0; SHEET * SHEET],
@@ -218,7 +228,7 @@ mod tests {
 
     fn page(text: &str, size: f32, align: Align) -> Page {
         let mut p = Page::default();
-        p.text([500.0, 300.0], text, Face::Roman, size, align, INK);
+        p.text([500.0, 300.0], text, Face::Roman, size, align, PALE);
         p
     }
 

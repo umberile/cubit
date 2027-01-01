@@ -31,9 +31,15 @@ const FLUTED: Shape = Shape(21);
 const POST: Shape = Shape(22);
 /// A handrail along X.
 const RAIL: Shape = Shape(23);
+/// Two leaves of planks that fill the opening of a `ROUND` of the same size, and the ironwork on them.
+const DOOR: Shape = Shape(24);
+const HINGES: Shape = Shape(25);
 
 /// Turns a shape over, and keeps its front in front.
 const OVER: Quat = Quat::from_xyzw(0.0, 0.0, 1.0, 0.0);
+
+/// How much an arch is larger than its three cells. More than anything else, see `settle`.
+const BEYOND: f32 = 0.215;
 
 const SOUTH: u64 = 0;
 /// The mark of an arch with a line of gold along its inner edge. Also in `tenebrae/surface.frag`.
@@ -57,7 +63,12 @@ pub fn build_cell(spot: &Spot, tier: u8, base: Vec3, edits: &Edits, out: &mut Ve
             sheer(f, &w, tier);
         }
     });
-    for_floors(spot, tier, base, out, |f, ceiling| floor(f, spot, ceiling, tier));
+    for_floors(spot, tier, base, out, |f, ceiling| {
+        // The pavement in the gate is part of the gate.
+        if city::inward(cell) != 0 || cell.y != 0 || cell.z.abs() > 1 || ceiling {
+            floor(f, spot, ceiling, tier);
+        }
+    });
     if tier == 0 && city::is_outside(cell) && (city::inward(cell), cell.y, cell.z) == (-18, 5, 0) {
         // One was left outside. It fills the gate for anyone who looks back.
         free_frame(spot, tier, base, out).put(ORB, Vessel, [0.0, 0.0, 40.0], [600.0; 3]);
@@ -66,7 +77,13 @@ pub fn build_cell(spot: &Spot, tier: u8, base: Vec3, edits: &Edits, out: &mut Ve
         return;
     }
     nave(&mut free_frame(spot, tier, base, out), spot, tier);
+    let works = out.len();
     works::build(spot, tier, base, edits, out, start);
+    // The arch of a gatehouse stands out a finger's breadth from the wall above it.
+    out[works..].iter_mut().filter(|p| p.shape == POINTED).for_each(|p| {
+        p.half.z += 0.03;
+        p.pos += p.rot * Vec3::Z * 0.03;
+    });
     let kit = Kit {
         style: Style::Tenebrae,
         iron: Iron as u8,
@@ -76,6 +93,66 @@ pub fn build_cell(spot: &Spot, tier: u8, base: Vec3, edits: &Edits, out: &mut Ve
         wheel: Some(WHEEL),
     };
     cage::build(spot, tier, base, out, &kit, 0);
+    settle(&mut out[start..], spot, tier);
+}
+
+/// Walls and floors reach a little into the next cell, so that there is never a crack between them. Where
+/// they do, two faces would lie in the same place, and the one you see would change with every step. So no
+/// two that meet are quite the same size: each cell has a number that none of its neighbours has, and each
+/// piece in it a smaller one of its own. All of it together is less than what they overlap by.
+fn settle(pieces: &mut [Piece], spot: &Spot, tier: u8) {
+    const STEP: f32 = 0.0245;
+    const KINDS: [Material; 5] = [Ashlar, Rock, Jasper, Light, Ember];
+    let cell = spot.cell;
+    let number = (cell.x + 2 * cell.y + 4 * cell.z).rem_euclid(8) as f32;
+    // The smaller things only if they are long enough to overlap.
+    let (least, mut count) = if tier == 0 { (H - 0.01, 0) } else { (H + 0.1, 4) };
+    let mut last = None;
+    for p in pieces {
+        if p.part != 0 || p.half.max_element() < least || p.half.max_element() > H + 1.0 || p.shape == POST || !KINDS.iter().any(|k| *k as u8 == p.material & 15) {
+            continue;
+        }
+        // Columns in a row do not meet each other.
+        if tier == 0 && last.replace(p.shape).is_some_and(|l| l != p.shape || l != Shape::COLUMN) {
+            count += 1;
+        }
+        let own = if tier == 0 { count % 5 } else { 4 } as f32;
+        let less = STEP * number + STEP / 5.0 * own;
+        // Nothing from below comes up through a street.
+        let under = (spot.local.y == -1 && p.half.y > H - 0.01).then(|| -0.006 - STEP / 5.0 * ((count + 3 * number as i32) % 17) as f32);
+        // A moulding has faces at every height, so it moves as a whole.
+        let whole = p.shape == CORNICE;
+        let up = p.rot * Vec3::Y;
+        let paved = p.half.x > H - 0.01 && p.half.z.max(p.half.y) > H - 0.01 && p.half.min_element() == 5.0;
+        let walk = spot.local.y == -1 && p.material & 15 == Ashlar as u8 && p.half.y == 3.0;
+        for (i, half) in p.half.as_mut().iter_mut().enumerate() {
+            let upright = [(p.rot * Vec3::X).y, up.y, (p.rot * Vec3::Z).y][i].abs() > 0.9;
+            if *half > H - 0.05 {
+                *half = LAP - less;
+            } else if !whole && *half > 0.5 {
+                // Where you walk it is level, and a floor lies a little lower than what was laid on it.
+                *half -= match upright {
+                    true if paved => 0.03 + 0.006 * number,
+                    true if walk => 0.0,
+                    true if spot.local.y == -1 => 0.10 + 0.005 * number + 0.02 * own,
+                    _ => 0.005 * number + 0.02 * own,
+                };
+            }
+        }
+        if whole {
+            p.pos -= p.rot * Vec3::new(0.0, less, less);
+        }
+        if let Some(under) = under {
+            let over = (p.half.y - H - under) / 2.0;
+            (p.half.y, p.pos.y) = (p.half.y - over, p.pos.y - over);
+        }
+    }
+}
+
+/// The threshold under an opening. It lies a little lower than the walk in front of it.
+fn sill(f: &mut Frame) {
+    let deep = (RECESS + 10.0) / 2.0;
+    f.block(Rock, [0.0, -H - 3.2, -deep], [LAP, 3.0, deep]);
 }
 
 /// A full cell of wall that stands out by `n`.
@@ -94,11 +171,13 @@ fn back(f: &mut Frame) {
 fn arch(f: &mut Frame, at: i32, way: f32, up: i32, face: f32, deep: f32) {
     if at == 0 && up == 2 {
         let middle = [way * CELL, CELL, face - deep / 2.0];
-        f.put(ROUND, Ashlar, middle, [SPAN + 0.2, SPAN + 0.2, deep / 2.0]);
+        f.put(ROUND, Ashlar, middle, [SPAN + BEYOND, SPAN + BEYOND, deep / 2.0 + 0.01]);
     } else if at != 1 && up > 2 {
         let side = way * (at - 1) as f32;
         let rot = if side > 0.0 { Quat::IDENTITY } else { OVER };
-        f.put_rot(POST, Ashlar, [side * (H - JAMB), 0.0, face - deep / 2.0], [JAMB + 0.1, LAP, deep / 2.0], rot);
+        // The highest ends where the arch begins.
+        let less = if up == 3 { BEYOND / 2.0 } else { 0.0 };
+        f.put_rot(POST, Ashlar, [side * (H - JAMB), -less, face - deep / 2.0], [JAMB + BEYOND, H + 0.008 - less, deep / 2.0 + 0.01], rot);
     }
 }
 
@@ -135,10 +214,10 @@ fn high(f: &mut Frame, w: &Wall, tier: u8) {
             f.block(Ashlar, [0.0, 0.0, (n - RECESS) / 2.0], [H - 4.0, LAP, (n + RECESS) / 2.0]);
             back(f);
             if y == top - 1 {
-                f.put(CORNICE, Ashlar, [0.0, H - 9.0, n + 8.0], [H - 4.0, 9.0, 12.0]);
+                f.put(CORNICE, Ashlar, [0.0, H - 9.0, n + 8.7], [H - 3.7, 9.0, 12.0]);
             }
             if y == low {
-                f.put_rot(CORNICE, Ashlar, [0.0, -H + 11.0, n + 1.0], [H - 4.0, 5.0, 6.0], OVER);
+                f.put_rot(CORNICE, Ashlar, [0.0, -H + 11.0, n + 1.4], [H - 3.7, 5.0, 6.0], OVER);
             }
         } else if tier == 1 && theme == 0 && y > low {
             slit(f, n);
@@ -150,7 +229,7 @@ fn high(f: &mut Frame, w: &Wall, tier: u8) {
     }
     let up = top - 1 - y;
     if tier != 0 {
-        if at == 1 && theme == 1 && up > 1 {
+        if tier == 1 && at == 1 && theme == 1 && up > 1 {
             // Somewhere behind this wall there is still light.
             slit(f, -RECESS + 2.0);
         }
@@ -158,7 +237,7 @@ fn high(f: &mut Frame, w: &Wall, tier: u8) {
     }
     arch(f, at, way, up, 0.0, 26.0);
     if up == 0 {
-        f.put(CORNICE, Ashlar, [0.0, H - 9.0, 8.0], [LAP, 9.0, 12.0]);
+        f.put(CORNICE, Ashlar, [0.0, H - 9.0, 8.7], [LAP, 9.0, 12.0]);
     }
     // A second one inside it. Two edges, and the depth can be read from any distance.
     if at == 0 && up == 2 {
@@ -196,7 +275,7 @@ fn sheer(f: &mut Frame, w: &Wall, tier: u8) {
     f.block(Ashlar, [0.0, 0.0, (n - RECESS) / 2.0], [if n > 0.0 { H - 3.0 } else { LAP }, LAP, (n + RECESS) / 2.0]);
     back(f);
     if w.spot.storey.rem_euclid(BAY) == 3 {
-        f.put(CORNICE, Ashlar, [0.0, H - 6.0, n + 5.0], [if n > 0.0 { H - 3.0 } else { LAP }, 6.0, 8.0]);
+        f.put(CORNICE, Ashlar, [0.0, H - 6.0, n + 5.0], [if n > 0.0 { H - 2.7 } else { LAP }, 6.0, 8.0]);
     }
 }
 
@@ -218,12 +297,25 @@ fn podium(f: &mut Frame, tier: u8) {
         _ => {
             // Doors, a little too tall for anyone who lived here.
             for s in [-1.0, 1.0] {
-                f.block(Ashlar, [s * 79.0, -H + 0.3, 1.0], [2.6, 0.3, 1.6]);
-                f.put(ROUND, Ashlar, [s * 79.0, -H + 4.0, 0.5], [2.4, 4.0, 0.9]);
-                f.block(Timber, [s * 79.0, -H + 3.2, 0.1], [1.9, 3.2, 0.3]);
+                door(f, s * 84.5, -H, 0.0);
             }
         }
     }
+}
+
+/// A door with its frame, a step in front of it and a hood above. `foot` is the ground, and `n` the face of
+/// the wall it is in.
+fn door(f: &mut Frame, u: f32, foot: f32, n: f32) {
+    const WIDE: f32 = 2.4;
+    const TALL: f32 = 4.0;
+    // It stands in the step, and not on it.
+    let middle = foot + 0.42 + TALL;
+    f.block(Ashlar, [u, foot + 0.15, n + 1.2], [3.1, 0.35, 1.9]);
+    f.put(ROUND, Ashlar, [u, middle, n + 0.5], [WIDE, TALL, 0.9]);
+    f.put(CORNICE, Ashlar, [u, middle + TALL + 0.26, n + 0.75], [WIDE + 0.35, 0.28, 1.05]);
+    // The same size, so that it fits. It stands back by the depth of the frame.
+    f.put(DOOR, Timber, [u, middle, n + 0.16], [WIDE, TALL, 0.22]);
+    f.put(HINGES, Iron, [u, middle, n + 0.16], [WIDE, TALL, 0.34]);
 }
 
 /// The southern side of the high nave has no wall, only arches with nothing behind them. This is where
@@ -250,7 +342,7 @@ fn lower(f: &mut Frame, w: &Wall, tier: u8) {
     if tier == 0 {
         lower_wall(f, w, 0);
         if w.cell.y == -3 && w.side <= 1 {
-            f.block(Ember, [0.0, 0.0, 13.2], [LAP, 0.8, 0.8]);
+            f.block(Ember, [0.0, 0.0, 13.4], [LAP, 0.8, 0.8]);
         }
     } else if tier == 1 {
         let rot = if w.cell.y.rem_euclid(2) == 0 { ABOUT } else { Quat::IDENTITY };
@@ -360,7 +452,7 @@ fn guard(f: &mut Frame, spot: &Spot) {
 
 /// A bare bridge on one tall arch to each side, deep under the street.
 fn crossing(f: &mut Frame, high: f32) {
-    f.block(Ashlar, [0.0, high, 0.0], [13.0, 4.0, SPAN]);
+    f.block(Ashlar, [0.0, high, 0.0], [13.0, 4.0, SPAN + 0.1]);
     for s in [-1.0, 1.0] {
         f.put_rot(ROUND, Ashlar, [0.0, high - 62.0, s * SPAN / 2.0], [SPAN / 2.0, 60.0, 9.0], ALONG_NAVE);
     }
@@ -457,10 +549,7 @@ fn avenue(f: &mut Frame, crossing: bool, tier: u8) {
                     f.put(BALUSTER, Ashlar, [x, top + 1.15, z], [0.26, 0.82, 0.26]);
                 }
                 f.block(Ashlar, [middle, top + 0.17, z], [long, 0.17, 0.40]);
-                for rot in [Quat::IDENTITY, ABOUT] {
-                    let out = if rot == ABOUT { -0.2 } else { 0.2 };
-                    f.put_rot(RAIL, Ashlar, [middle, top + 2.12, z + out], [long, 0.18, 0.24], rot);
-                }
+                f.put(RAIL, Ashlar, [middle, top + 2.12, z], [long, 0.18, 0.44]);
                 if gap > 0.0 || e > 0.0 {
                     f.put(PLINTH, Ashlar, [e * gap, top + 1.3, z], [0.62, 1.3, 0.62]);
                 }

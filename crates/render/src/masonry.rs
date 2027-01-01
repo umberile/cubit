@@ -73,6 +73,22 @@ impl Profile {
     }
 }
 
+/// Along X, with the same front on both sides. The profile is half of it: (Z, Y), from the middle at the bottom
+/// to the middle at the top.
+pub fn handrail(m: &mut Meshes, p: &Profile) {
+    for s in [-1.0, 1.0] {
+        p.sweep(m, 1, |i, p, n| {
+            (Vec3::new((i as f32 * 2.0 - 1.0) * s, p.y, p.x * s), Vec3::new(0.0, n.y, n.x * s))
+        });
+        for x in [-1.0, 1.0] {
+            for [a, b, ..] in p.parts.iter().filter(|[a, b, ..]| b.y - a.y > 1e-4) {
+                let at = |z: f32, y: f32| Vec3::new(x, y, z * s);
+                m.flat(&[at(0.0, a.y), at(a.x, a.y), at(b.x, b.y), at(0.0, b.y)], Vec3::X * x);
+            }
+        }
+    }
+}
+
 /// Along X. The profile is (Z, Y), from the back at the bottom to the back at the top.
 pub fn moulding(m: &mut Meshes, p: &Profile) {
     p.sweep(m, 1, |i, p, n| (Vec3::new(i as f32 * 2.0 - 1.0, p.y, p.x), Vec3::new(0.0, n.y, n.x)));
@@ -302,4 +318,162 @@ pub fn ring(m: &mut Meshes, cuts: usize, fine: bool) {
         let (s, c) = (i as f32 / cuts as f32 * PI).sin_cos();
         (Vec3::new(c * p.x, s * p.x * 2.0 - 1.0, p.y), Vec3::new(c * n.x, s * n.x * 0.5, n.y))
     });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Doors
+
+/// What a door is made for, in metres: half of its width and height. Iron is round only at that size.
+const DOOR: Vec2 = Vec2::new(2.4, 4.0);
+/// Planks in each of the two leaves. Also in `shaders/tenebrae/surface.frag`.
+const PLANKS: usize = 5;
+
+/// A plate with slanted edges: its outline at the back, the same one further in at the front, and how far
+/// forward both are. The outline runs counter-clockwise, seen from the front.
+fn plate(m: &mut Meshes, outer: &[Vec2], inner: &[Vec2], back: f32, edge: f32, front: f32) {
+    m.flat(&inner.iter().map(|p| p.extend(front)).collect::<Vec<_>>(), Vec3::Z);
+    for i in 0..outer.len() {
+        let j = (i + 1) % outer.len();
+        let out = (-(outer[j] - outer[i]).perp()).normalize_or(Vec2::X);
+        m.flat(&[outer[i].extend(edge), outer[j].extend(edge), inner[j].extend(front), inner[i].extend(front)], (out * 0.6).extend(0.8));
+        m.flat(&[outer[i].extend(back), outer[j].extend(back), outer[j].extend(edge), outer[i].extend(edge)], out.extend(0.0));
+    }
+}
+
+/// Two leaves of planks that fill the opening of an `archway`.
+pub fn door(m: &mut Meshes, fine: bool) {
+    // Behind the frame, where nobody sees how it ends.
+    const MORE: f32 = 0.03;
+    let wide = OPEN + MORE;
+    let arch = |x: f32| MIDDLE + (wide * wide - x * x).max(0.0).sqrt();
+    let cuts = if fine { 3 } else { 1 };
+    let count = if fine { PLANKS * 2 } else { 2 };
+    // What is between two planks is dark, and the same piece of wood.
+    let all: Vec<Vec2> = (0..=16)
+        .map(|i| { let a = PI * i as f32 / 16.0; Vec2::new(a.cos() * wide, MIDDLE + a.sin() * wide) })
+        .chain([Vec2::new(-wide, -1.0), Vec2::new(wide, -1.0)])
+        .collect();
+    m.flat(&all.iter().map(|p| p.extend(0.62)).collect::<Vec<_>>(), Vec3::Z);
+    for i in 0..count {
+        // The outermost are as wide as the others where you see them.
+        let edge = |i: usize| match i {
+            0 => -wide,
+            _ if i == count => wide,
+            _ => (i as f32 / count as f32 * 2.0 - 1.0) * OPEN,
+        };
+        let (from, to) = (edge(i), edge(i + 1));
+        let middle = i * 2 == count || i * 2 + 2 == count;
+        let outline = |less: f32| {
+            let (a, b) = (from + less, to - less);
+            let mut out = vec![Vec2::new(a, -1.0), Vec2::new(b, -1.0)];
+            out.extend((0..=cuts).map(|k| { let x = b + (a - b) * k as f32 / cuts as f32; Vec2::new(x, arch(x) - less) }));
+            out
+        };
+        // Some have warped, and the two in the middle overlap.
+        let front = 1.0 - if fine { [0.10, 0.0, 0.14, 0.05, 0.12][i % PLANKS] } else { 0.05 } - if middle && fine { 0.05 } else { 0.0 };
+        plate(m, &outline(0.0045), &outline(0.0145), 0.3, front - 0.20, front);
+    }
+}
+
+/// What holds a `door` together: three straps to a leaf, nails along them, and a ring to pull it by.
+pub fn hinges(m: &mut Meshes, fine: bool) {
+    let sides = if fine { 10 } else { 5 };
+    let to = |p: Vec2| p / DOOR;
+    for s in [-1.0, 1.0] {
+        for y in [-3.0, -0.9, 1.15] {
+            // From behind the frame towards the middle, where it ends like a leaf.
+            let long = if y > 1.0 { 1.12 } else { 1.22 };
+            let shape = |less: f32| -> Vec<Vec2> {
+                let w = 0.105 - less;
+                let line = [(1.86, -w), (1.86, w), (1.78 - long, w * 0.72), (1.78 - long - 0.04, w * 1.35), (1.62 - long, w * 1.1), (1.46 - long + less, 0.0),
+                    (1.62 - long, -w * 1.1), (1.78 - long - 0.04, -w * 1.35), (1.78 - long, -w * 0.72)];
+                let mut out: Vec<Vec2> = line.iter().map(|(x, v)| to(Vec2::new(x * s, y + v))).collect();
+                if s < 0.0 {
+                    out.reverse();
+                }
+                out
+            };
+            plate(m, &shape(0.0), &shape(0.022), 0.2, 0.72, 0.80);
+            for i in 0..if fine { 5 } else { 0 } {
+                nail(m, Vec2::new(s * (1.62 - i as f32 * 0.235), y), 0.042, 0.78, 0.97);
+            }
+        }
+        // The plate behind the ring, the ring, and what it hangs on.
+        let at = Vec2::new(s * 0.30, -2.55);
+        let disc = |r: f32| (0..sides).map(|i| { let a = TAU * i as f32 / sides as f32; to(at + Vec2::new(a.cos(), a.sin()) * r) }).collect::<Vec<_>>();
+        plate(m, &disc(0.15), &disc(0.125), 0.2, 0.70, 0.80);
+        nail(m, at, 0.055, 0.78, 1.0);
+        let (around, thick) = (if fine { 18 } else { 8 }, if fine { 6 } else { 3 });
+        let middle = at - Vec2::Y * 0.16;
+        let mut rows: Vec<Vec<u32>> = Vec::new();
+        for i in 0..=around {
+            let (sin, cos) = (TAU * i as f32 / around as f32).sin_cos();
+            rows.push((0..=thick).map(|k| {
+                let (up, out) = (TAU * k as f32 / thick as f32).sin_cos();
+                let p = to(middle + Vec2::new(cos, sin) * (0.165 + 0.024 * out));
+                m.vertex(p.extend(0.90 + 0.085 * up), Vec3::ZERO, Vec3::new(cos * out * DOOR.x, sin * out * DOOR.y, up * 0.34))
+            }).collect());
+        }
+        for w in rows.windows(2) {
+            for k in 0..thick {
+                m.quad(w[0][k], w[1][k], w[1][k + 1], w[0][k + 1]);
+            }
+        }
+    }
+}
+
+/// A nail with a head like a small pyramid.
+fn nail(m: &mut Meshes, at: Vec2, r: f32, from: f32, to: f32) {
+    let corner = |i: usize| ((at + [Vec2::new(r, 0.0), Vec2::new(0.0, r), Vec2::new(-r, 0.0), Vec2::new(0.0, -r)][i % 4]) / DOOR).extend(from);
+    let tip = (at / DOOR).extend(to);
+    for i in 0..4 {
+        let (a, b) = (corner(i), corner(i + 1));
+        m.flat(&[a, b, tip], ((a + b) / 2.0 - tip).with_z(0.0).normalize() + Vec3::Z * 0.5);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whoever looks at a door sees wood wherever the frame is open, and never through it.
+    #[test]
+    fn a_door_fills_its_frame() {
+        for fine in [true, false] {
+            let mut m = Meshes::default();
+            door(&mut m, fine);
+            let at = |i: u32| Vec3::from(m.vertices[i as usize].pos);
+            let seen: Vec<[Vec2; 3]> = m
+                .indices
+                .chunks(3)
+                .map(|t| [at(t[0]).truncate(), at(t[1]).truncate(), at(t[2]).truncate()])
+                .filter(|[a, b, c]| (*b - *a).perp_dot(*c - *a) > 1e-9)
+                .collect();
+            for i in -40..=40 {
+                for j in 0..=80 {
+                    let p = Vec2::new(i as f32 / 40.0 * OPEN, -0.999 + j as f32 / 80.0 * (MIDDLE + OPEN + 0.999));
+                    if p.y > MIDDLE && (p - Vec2::Y * MIDDLE).length() > OPEN {
+                        continue;
+                    }
+                    let covers = |[a, b, c]: &[Vec2; 3]| [(a, b), (b, c), (c, a)].iter().all(|(a, b)| (**b - **a).perp_dot(p - **a) >= -1e-6);
+                    assert!(seen.iter().any(covers), "fine {fine}: nothing at {p}");
+                }
+            }
+        }
+    }
+
+    /// No part of a door or of its iron is turned inside out.
+    #[test]
+    fn doors_face_outwards() {
+        for (build, fine) in [(door as fn(&mut Meshes, bool), true), (door, false), (hinges, true), (hinges, false)] {
+            let mut m = Meshes::default();
+            build(&mut m, fine);
+            for t in m.indices.chunks(3) {
+                let [a, b, c] = [t[0], t[1], t[2]].map(|i| &m.vertices[i as usize]);
+                let way = (Vec3::from(b.pos) - Vec3::from(a.pos)).cross(Vec3::from(c.pos) - Vec3::from(a.pos));
+                let normal = Vec3::from(a.normal) + Vec3::from(b.normal) + Vec3::from(c.normal);
+                assert!(way.length() < 1e-9 || way.dot(normal) > -1e-9, "fine {fine}: {:?} faces {way}, and says {normal}", a.pos);
+            }
+        }
+    }
 }

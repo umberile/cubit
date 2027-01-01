@@ -1,6 +1,7 @@
-The Fell types, digitized by Igino Marini: IM FELL English (roman and italic) and IM FELL English SC.
+Marcellus, by Brian J. Bonislawsky, and Cinzel, by Natanael Gama.
 
-Copyright (c) 2010, Igino Marini (mail@iginomarini.com)
+Copyright (c) 2012, Brian J. Bonislawsky DBA Astigmatic (AOETI), with Reserved Font Names "Marcellus"
+Copyright 2020 The Cinzel Project Authors (https://github.com/NDISCOVER/Cinzel)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

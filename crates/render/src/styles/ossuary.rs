@@ -15,6 +15,7 @@ pub fn look() -> Look {
     Look {
         surface: spirv!("ossuary_surface.frag"),
         air: spirv!("ossuary_air.frag"),
+        shafts: None,
         glass: None,
         // Nearly along the nave, or the side walls would keep all of it out.
         hand: None,

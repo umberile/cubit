@@ -1,5 +1,6 @@
 //! What the player can choose, and `settings.txt`, where it is kept.
 
+use crate::keys::{Action, Keys};
 use crate::log;
 use std::fs;
 
@@ -55,23 +56,26 @@ impl Setting {
             Setting::VSync => a("V-sync", "v-sync", "On is calm. Off is as fast as it can be, and may tear the picture.", [0, 1, 1], 1),
             Setting::MouseSpeed => a("Mouse speed", "mouse-speed", "How far you turn when you move the mouse.", [10, 300, 5], 100),
             Setting::InvertMouse => a("Invert mouse", "invert-mouse", "Pull the mouse towards you to look up.", [0, 1, 1], 0),
-            Setting::Volume => a("Volume", "volume", "M turns all sound off and on again.", [0, 100, 5], 100),
+            Setting::Volume => a("Volume", "volume", "", [0, 100, 5], 100),
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Settings([i32; Setting::ALL.len()]);
+pub struct Settings {
+    values: [i32; Setting::ALL.len()],
+    pub keys: Keys,
+}
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings(Setting::ALL.map(|s| s.about().usual))
+        Settings { values: Setting::ALL.map(|s| s.about().usual), keys: Keys::default() }
     }
 }
 
 impl Settings {
     pub fn get(&self, s: Setting) -> i32 {
-        self.0[s as usize]
+        self.values[s as usize]
     }
 
     pub fn is_on(&self, s: Setting) -> bool {
@@ -80,7 +84,7 @@ impl Settings {
 
     pub fn set(&mut self, s: Setting, value: i32) {
         let a = s.about();
-        self.0[s as usize] = value.clamp(a.least, a.most);
+        self.values[s as usize] = value.clamp(a.least, a.most);
     }
 
     pub fn toggle(&mut self, s: Setting) {
@@ -116,6 +120,10 @@ impl Settings {
     fn read(text: &str) -> Settings {
         let mut settings = Settings::default();
         for (key, value) in text.lines().filter_map(|l| l.split_once('=')) {
+            if let Some(action) = Action::ALL.into_iter().find(|a| a.about().key == key.trim()) {
+                settings.keys.read(action, value.trim());
+                continue;
+            }
             let found = Setting::ALL.into_iter().find(|s| s.about().key == key.trim());
             let value = match value.trim() {
                 "on" => Some(1),
@@ -135,7 +143,8 @@ impl Settings {
             let value = if a.is_switch() { ["off", "on"][v as usize].into() } else { v.to_string() };
             format!("{} = {value}", a.key)
         };
-        Setting::ALL.map(line).into()
+        let keys = Action::ALL.map(|a| format!("{} = {}", a.about().key, self.keys.get(a).name()));
+        Setting::ALL.map(line).into_iter().chain(keys).collect()
     }
 
     /// What was chosen last time.
@@ -155,7 +164,10 @@ impl Settings {
 
     /// In one line, for the log.
     pub fn describe(&self) -> String {
-        self.write().join(", ").replace(" = ", " ")
+        // Keys only where they are not the usual ones.
+        let usual = Settings::default().write();
+        let worth = |(i, line): (usize, String)| (i < Setting::ALL.len() || line != usual[i]).then_some(line);
+        self.write().into_iter().enumerate().filter_map(worth).collect::<Vec<_>>().join(", ").replace(" = ", " ")
     }
 }
 

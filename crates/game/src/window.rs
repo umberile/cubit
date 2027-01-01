@@ -4,6 +4,7 @@ use crate::body::{Stance, Wish};
 use crate::camera::{Camera, Motion, VIEWS};
 use crate::changes::Changes;
 use crate::ears::Ears;
+use crate::keys::{Action, Input};
 use crate::lamp;
 use crate::log::{self, Tally};
 use crate::menu::{self, Act, Menu};
@@ -32,6 +33,8 @@ use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 /// For pictures without a window. In the game it is a setting.
 pub const FOV_Y: f32 = 1.13; // 65 degrees
 pub const EXPOSURE: f32 = 1.0;
+/// Ten steps at once on the sheet at a cage.
+const SHIFT: Input = Input::Key(KeyCode::ShiftLeft);
 
 /// Where that is, for the log.
 fn place(c: &Camera) -> String {
@@ -85,7 +88,7 @@ struct App {
     /// Since when something has been missing.
     loading: Option<Instant>,
     leaks: u32,
-    held: HashSet<KeyCode>,
+    held: HashSet<Input>,
     captured: bool,
     last: Instant,
     titled: Instant,
@@ -118,7 +121,7 @@ pub fn open(start: Start) -> Result<(), String> {
     let mut player = Player::at(&camera, style, changes.edits.clone());
     changes.resume(&mut player, &mut camera, resume);
     if resume {
-        changes.greet();
+        changes.greet(&settings.keys);
     }
     let now = Instant::now();
     let mut app = App {
@@ -339,12 +342,12 @@ impl App {
             None if self.tour.is_some() => return Page::default(),
             None if self.captured => match self.player.journey.filter(|_| !self.flying) {
                 Some(j) if j.is_asleep() => travel::dream(j.km, self.size()),
-                _ if self.cage().is_some() && !self.changes.aiming => menu::note("Press E to go somewhere else with this cage.", self.size()),
+                _ if self.cage().is_some() && !self.changes.aiming => menu::note(&format!("Press {} to go somewhere else with this cage.", self.settings.keys.name(Action::Cage)), self.size()),
                 _ => Page::default(),
             },
             None => menu::note("Click to look around. Esc opens the menu.", self.size()),
         };
-        self.changes.print(&mut page, self.size(), self.streamer.style, self.flying, self.captured && awake);
+        self.changes.print(&mut page, self.size(), &self.settings.keys, self.streamer.style, self.flying, self.captured && awake);
         page
     }
 
@@ -368,43 +371,59 @@ impl App {
         (self.tally, self.tallied) = (Tally::default(), Instant::now());
     }
 
-    fn key(&mut self, code: KeyCode) {
+    /// Something was pressed while nothing lies over the picture.
+    fn press(&mut self, input: Input) {
         if self.tour.is_some() {
-            if code == KeyCode::Escape {
+            if input == Input::Key(KeyCode::Escape) {
                 log::line("TOUR: stopped by hand.");
                 self.end_tour();
             }
             return;
         }
-        if let (Some(verb), true) = (Changes::verb(code), self.changes.aiming) {
+        let action = self.settings.keys.action(input);
+        if let (Some(verb), true) = (action.and_then(Changes::verb), self.changes.aiming) {
             if let Some((cell, cue)) = self.changes.act(verb, &mut self.player) {
                 self.show(&[cell]);
                 self.ears.cue(cue);
             }
             return;
         }
-        match code {
-            KeyCode::Escape => self.open_menu(),
-            KeyCode::F10 => self.hiding = self.hide(!self.hiding),
-            KeyCode::F12 => self.start_tour(),
-            KeyCode::KeyE => self.open_sheet(),
-            KeyCode::Space => self.jump = true,
-            KeyCode::KeyH => self.player.looking = !self.player.looking,
-            KeyCode::KeyG => {
+        match action {
+            Some(Action::Cage) => self.open_sheet(),
+            Some(Action::Jump) => self.jump = true,
+            Some(Action::Aim) => self.changes.aiming = self.captured,
+            Some(Action::Look) => self.player.looking = !self.player.looking,
+            Some(Action::Mend) => {
                 if self.player.mend() {
                     self.ears.cue(Cue::Mend);
                     log::line(&format!("mended. Seams of gold: {}", self.player.wounds.gold()));
                 }
             }
-            KeyCode::KeyV => {
+            Some(Action::Leave) => {
                 self.flying = !self.flying;
                 if !self.flying {
                     self.player.move_to(&self.camera);
                 }
                 log::line(if self.flying { "left the body" } else { "back in the body" });
             }
-            KeyCode::KeyF => self.lamp = !self.lamp,
-            KeyCode::KeyM => self.ears.muted = !self.ears.muted,
+            Some(Action::Lamp) => self.lamp = !self.lamp,
+            Some(Action::Mute) => self.ears.muted = !self.ears.muted,
+            // The others are looked at in every frame.
+            Some(_) => {}
+            None => {
+                if let Input::Key(code) = input {
+                    self.fixed(code);
+                }
+            }
+        }
+    }
+
+    /// The keys whose meaning cannot be changed.
+    fn fixed(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Escape => self.open_menu(),
+            KeyCode::F10 => self.hiding = self.hide(!self.hiding),
+            KeyCode::F12 => self.start_tour(),
             KeyCode::F11 => {
                 self.settings.toggle(Setting::FullScreen);
                 self.apply();
@@ -434,6 +453,13 @@ impl App {
         }
     }
 
+    fn release(&mut self, input: Input) {
+        self.held.remove(&input);
+        if self.settings.keys.get(Action::Aim) == input {
+            self.changes.aiming = false;
+        }
+    }
+
     fn switch_to(&mut self, style: Style) {
         // Whatever was on its way is no longer wanted.
         if let (Some(old), Some(r)) = (self.next.take(), &mut self.renderer) {
@@ -456,15 +482,14 @@ impl App {
         self.time += if paused { 0.0 } else { dt };
         self.last = now;
 
-        let axis = |plus: KeyCode, minus: KeyCode| {
-            self.held.contains(&plus) as i32 as f32 - self.held.contains(&minus) as i32 as f32
-        };
+        let holds = |a: Action| self.held.contains(&self.settings.keys.get(a));
+        let axis = |plus: Action, minus: Action| holds(plus) as i32 as f32 - holds(minus) as i32 as f32;
         let push = Vec3::new(
-            axis(KeyCode::KeyD, KeyCode::KeyA),
-            axis(KeyCode::Space, KeyCode::ControlLeft),
-            axis(KeyCode::KeyW, KeyCode::KeyS),
+            axis(Action::Right, Action::Left),
+            axis(Action::Jump, Action::Down),
+            axis(Action::Forward, Action::Back),
         );
-        let fast = self.held.contains(&KeyCode::ShiftLeft);
+        let (fast, climb) = (holds(Action::Run), holds(Action::Jump));
         let jump = std::mem::take(&mut self.jump);
         let before = self.camera.position;
         let mut toured = false;
@@ -489,7 +514,7 @@ impl App {
             let (sin, cos) = self.camera.yaw.sin_cos();
             let (ahead, right) = (Vec3::new(-cos, 0.0, sin), Vec3::new(-sin, 0.0, -cos));
             let walk = (ahead * push.z + right * push.x).clamp_length_max(1.0);
-            let wish = Wish { walk, run: fast, jump, climb: self.held.contains(&KeyCode::Space) };
+            let wish = Wish { walk, run: fast, jump, climb };
             let settled = self.streamer.is_settled() && renderer.is_settled() && self.next.is_none();
             self.player.wait(settled, ms / 1e3);
             event = self.player.step(&wish, dt as f32);
@@ -734,8 +759,17 @@ impl ApplicationHandler for App {
                     None => {}
                 }
             }
-            WindowEvent::MouseInput { state, button: MouseButton::Right, .. } => {
-                self.changes.aiming = self.captured && state == ElementState::Pressed;
+            WindowEvent::MouseInput { state, button, .. } => {
+                let input = Input::Mouse(button);
+                if let Some(menu) = &mut self.menu {
+                    if let (ElementState::Pressed, Some(act)) = (state, menu.bind(input, &mut self.settings)) {
+                        self.act(act);
+                    }
+                } else if state == ElementState::Released {
+                    self.release(input);
+                } else if self.captured && self.held.insert(input) {
+                    self.press(input);
+                }
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let notches = match delta {
@@ -743,13 +777,13 @@ impl ApplicationHandler for App {
                     MouseScrollDelta::PixelDelta(PhysicalPosition { y, .. }) => y / 40.0,
                 };
                 match &mut self.sheet {
-                    Some(sheet) => sheet.wheel(notches, self.held.contains(&KeyCode::ShiftLeft)),
+                    Some(sheet) => sheet.wheel(notches, self.held.contains(&SHIFT)),
                     None => self.camera.change_speed(notches),
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 let PhysicalKey::Code(code) = event.physical_key else { return };
-                if let Some(menu) = self.menu.as_mut().filter(|_| code != KeyCode::F11) {
+                if let Some(menu) = self.menu.as_mut().filter(|m| m.is_waiting() || code != KeyCode::F11) {
                     if event.state == ElementState::Pressed {
                         let act = menu.key(code, event.repeat, &mut self.settings);
                         self.act(act);
@@ -758,16 +792,17 @@ impl ApplicationHandler for App {
                 }
                 if self.sheet.is_some() && ![KeyCode::F11, KeyCode::ShiftLeft].contains(&code) {
                     if event.state == ElementState::Pressed {
-                        let fast = self.held.contains(&KeyCode::ShiftLeft);
-                        let act = self.sheet.as_mut().unwrap().key(code, event.repeat, fast);
+                        let fast = self.held.contains(&SHIFT);
+                        let leave = self.settings.keys.get(Action::Cage) == Input::Key(code);
+                        let act = self.sheet.as_mut().unwrap().key(code, event.repeat, fast, leave);
                         self.travel(act);
                     }
                     return;
                 }
                 if event.state == ElementState::Released {
-                    self.held.remove(&code);
-                } else if self.held.insert(code) && !event.repeat {
-                    self.key(code);
+                    self.release(Input::Key(code));
+                } else if self.held.insert(Input::Key(code)) && !event.repeat {
+                    self.press(Input::Key(code));
                 }
             }
             WindowEvent::RedrawRequested => {
