@@ -6,7 +6,13 @@ It runs on its own engine, written in Rust and Vulkan for this game alone.
 
 ![The street with an orb hanging over it, the gate with the dark outside, the prison under the street, and the orb that was left outside](docs/images/city.jpg)
 
-**Status: very early.** You can go anywhere in the city, by foot, by falling, or asleep in an iron cage. You can break statues, let down drawbridges and wall up gatehouses, and find all of it as you left it when you come back. The city is bare stone in one hard light, with arch behind arch, and gold and crimson only where they mean something. That is style 7, and the game starts there. The styles that came before it are on keys 1 to 6. There is no reason to do any of it yet, but there is a price: **wherever you stay falls apart.**
+**Status: very early.** You can go anywhere in the city, by foot, by falling, or asleep in an iron cage. You can break statues, let down drawbridges and wall up gatehouses, and find all of it as you left it when you come back. The city is bare stone in one hard light, with arch behind arch, and gold and crimson only where they mean something. That is style 7, and the game starts there. The styles that came before it are on keys 1 to 6.
+
+Something burns under the street, and it does not belong there. **Carry it out through a gate.** You will be cold and hungry on the way, and a perfect street has nothing for you, so go where the city fails. If you are found, you are helped.
+
+![Four scenes: a veiled angel with a golden rod in the white street, rings and six wings around a light in a dark one, a fire on red stone under the street, and a torch carried towards the gate](docs/images/angels.jpg)
+
+**Wherever you stay falls apart.**
 
 ![The same street four times: as it was made, strained with thin crimson cracks, failing with half of its lights out, and dark](docs/images/power.jpg)
 
@@ -46,10 +52,12 @@ These are the usual keys. Those for walking, hands, lamp, aiming, sound and flyi
 | W A S D | Walk |
 | Shift | Run, or climb faster |
 | Space | Jump. Hold it against a wall to climb |
-| H | Look at your hands |
-| G | Be mended: a black scar turns to gold. It stands in for an angel until there are angels |
+| H | Look at your hands, at what you need and carry, and at what you are after |
+| E | Use what is in front of you: take it, read it, or sleep in an iron cage on the way to somewhere else. There is a cage near every gate |
+| Q | Eat a grey cap |
+| X | Warm yourself with a warm cell |
+| G | Bind a wound with linen. It closes without gold |
 | F | Lamp |
-| E | At an iron cage: choose where to go, and sleep on the way. There is one near every gate |
 | Hold the right mouse button | Aim. If what you aim at can be changed, it says how: B breaks, C walls up, R lets down, T rebuilds |
 | M | Sound on / off. It is also silent while another window is in front |
 | V | Leave your body and fly, or come back to it. In flight, Space and Ctrl go up and down, Shift is ten times faster and the mouse wheel changes the speed |
@@ -59,7 +67,7 @@ These are the usual keys. Those for walking, hands, lamp, aiming, sound and flyi
 | F10 | Leave out what is hidden behind walls. The picture stays the same. It is off, because on the one card we have measured it takes as long as it saves |
 | F12 | Measure how fast it runs, for about two minutes |
 
-A fall of more than about seven meters breaks you. You wake up where you landed, with one more black scar. Hands are drawn only in styles 6 and 7.
+A fall of more than about seven meters breaks you. You wake up where you landed, with one more black scar. Hands, angels and everything there is to find are only in style 7, and hands also in style 6.
 
 If you fall out of the city, you wake at the last cage you used.
 
@@ -75,7 +83,17 @@ The style, frame rate, GPU time, position, the state of the district and what is
 
 What you changed, where you stand, your wounds and how the city's districts and orbs are doing are kept in `city.txt` next to the program, on their own. When you get a new version, copy `city.txt` and `settings.txt` into its folder and go on.
 
+When your story is over, whichever way, somebody new walks in, and the city is as you left it.
+
 *Begin again* in the menu puts the city back as it was made. The old save is kept as `city-copy-1.txt`, and the same happens to a save that was damaged or that comes from an older city. The program never deletes those copies. To return to one, close the game and rename it to `city.txt`.
+
+## How to last
+
+- The first lamp is a few steps inward from where you start. Read what lies there.
+- You have about ten minutes of warmth and food when you arrive. Food, warm cells and linen lie where it is dark.
+- A Measurer sees what moves and what is lit. A line at the top of the screen shows how sure it is. Stand still and put out your lamp, or go around a corner.
+- A Mender chimes when it gathers itself, and then it cannot turn. Step aside. It gives up when it has lost sight of you for a few seconds.
+- It is not the end when it has you. You are warm, fed and whole. You are also slower, food gives you less, and the color red begins to leave. After enough of that you are one of them.
 
 ## Telling us how it runs
 

@@ -43,6 +43,8 @@ pub struct Wish {
     pub jump: bool,
     /// Held down.
     pub climb: bool,
+    /// How much of a run is missing, because of what you carry or how you are. From 0 to 1.
+    pub slow: f32,
 }
 
 pub struct Body {
@@ -91,7 +93,7 @@ impl Body {
             return None;
         }
         let grounded = self.stance == Stance::Ground;
-        let pace = if wish.run { RUN } else { WALK };
+        let pace = if wish.run { RUN * (1.0 - wish.slow) } else { WALK };
         let target = wish.walk * pace;
         // On the ground you go where you want almost at once; in the air you can only lean.
         let grip = 1.0 - (-dt / if grounded { 0.07 } else { 0.9 }).exp();
@@ -369,7 +371,7 @@ mod tests {
             b.step(&mut solids, &Wish::default(), DT);
         }
         let low = b.feet.y;
-        let up = Wish { walk: Vec3::Z, climb: true, run: true, jump: false };
+        let up = Wish { walk: Vec3::Z, climb: true, run: true, ..Wish::default() };
         let mut most = low;
         for _ in 0..3600 {
             b.step(&mut solids, &up, DT);

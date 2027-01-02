@@ -62,6 +62,8 @@ impl Leaf {
                 (None, Row::Key(Action::LetDown)),
                 (None, Row::Key(Action::Rebuild)),
                 (None, Row::Key(Action::Mend)),
+                (None, Row::Key(Action::Eat)),
+                (None, Row::Key(Action::Warm)),
                 (None, Row::Key(Action::Look)),
                 (Some("Other"), Row::Key(Action::Mute)),
                 (None, Row::Key(Action::Leave)),
@@ -76,7 +78,7 @@ impl Leaf {
     fn sizes(self) -> [f32; 4] {
         match self {
             Leaf::Settings => [116.0, 38.0, 44.0, 16.0],
-            Leaf::Keys => [74.0, 30.5, 35.0, 12.0],
+            Leaf::Keys => [70.0, 27.8, 33.0, 11.0],
         }
     }
 }

@@ -1,6 +1,7 @@
 // Release builds are windowed programs on Windows, without a console behind them.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod angels;
 mod body;
 mod camera;
 mod changes;
@@ -8,13 +9,16 @@ mod ears;
 mod hands;
 mod keys;
 mod lamp;
+mod life;
 mod log;
 mod menu;
+mod places;
 mod player;
 mod save;
 mod settings;
 mod shot;
 mod solid;
+mod story;
 mod streamer;
 mod tour;
 mod travel;
@@ -49,6 +53,10 @@ cubit
         --menu               with the menu open
         --keys               with the page of keys open
         --travel             with the sheet of a cage open
+        --needs              with what you need and carry on the screen
+        --read WHAT          with something to read: 1, 2, 3, carried, citizen
+        --angel WHO,METRES   with one of them ahead: measurer or mender
+        --fire               carrying the fire. --like N: as much like them, up to 11
         --brightness 150     in percent, and the same for --resolution
         --city FILE          with what was changed in a save, and from where it was made
         --hands POSE         show your hands: idle, run, fall, climb, look
@@ -80,6 +88,7 @@ fn run() -> Result<(), String> {
     let mut hall = camera::EAST;
     let mut to = None;
     let (mut gold, mut wounds) = (0, 1);
+    let (mut life, mut angel, mut needs) = (life::Life::default(), None, false);
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = |what: &str| args.next().ok_or(format!("{arg} needs {what}\n\n{HELP}"));
@@ -162,6 +171,27 @@ fn run() -> Result<(), String> {
             "--menu" => open = Some(shot::Open::Menu(menu::Leaf::Settings)),
             "--keys" => open = Some(shot::Open::Menu(menu::Leaf::Keys)),
             "--travel" => open = Some(shot::Open::Sheet),
+            "--needs" => needs = true,
+            "--fire" => (life.ember, life.notes) = (true, 7),
+            "--like" => life.likeness = value("a number up to 11")?.parse().ok().filter(|n| *n < life::ALIKE).ok_or(HELP)?,
+            "--read" => {
+                let what = value("1, 2, 3, carried or citizen")?;
+                open = Some(shot::Open::Story(match what.as_str() {
+                    "carried" => story::Leaf::Carried,
+                    "citizen" => story::Leaf::Citizen { mendings: 7 },
+                    n => story::Leaf::Note(n.parse::<usize>().ok().filter(|n| (1..=places::CAMPS.len()).contains(n)).ok_or(format!("There is no note {n}\n\n{HELP}"))? - 1),
+                }));
+            }
+            "--angel" => {
+                let text = value("who and how far, like mender,12")?;
+                let (who, away) = text.split_once(',').unwrap_or((&text, "14"));
+                let kind = match who {
+                    "measurer" => angels::Kind::Measurer,
+                    "mender" => angels::Kind::Mender,
+                    _ => return Err(format!("There is nobody called {who}\n\n{HELP}")),
+                };
+                angel = Some((kind, away.parse().map_err(|_| HELP)?));
+            }
             "--brightness" | "--resolution" => {
                 let text = value("a number")?;
                 let number = text.parse().map_err(|_| format!("{text} is not a number\n\n{HELP}"))?;
@@ -196,14 +226,15 @@ fn run() -> Result<(), String> {
     }
     match shot {
         Some(path) => {
-            let city = city.unwrap_or_default();
+            let power = if style == Style::PLAYED { changes::as_it_begins() } else { Default::default() };
+            let city = city.unwrap_or(save::Save { power, ..Default::default() });
             if let (true, Some(feet)) = (resume, city.feet) {
                 let [yaw, pitch] = city.look.map(f32::to_radians);
                 camera = camera::Camera { position: feet + glam::DVec3::Y * body::EYE, yaw, pitch, ..camera };
             }
             let (edits, power) = (std::sync::Arc::new(city.edits), city.power);
-            let hands = hands.map(|d| hands::Wounds::with(gold, wounds).on(hands::Motion::new(d).poses(0.0, 0.0, d)));
-            shot::take(shot::Shot { path: &path, size: size.unwrap_or((1920, 1080)), camera, style, edits, power, lamp, turning, hands, open, hiding, settings })
+            let hands = hands.map(|d| hands::Wounds::with(gold, wounds).on(if life.ember { hands::Motion::gripping(d) } else { hands::Motion::new(d) }.poses(0.0, 0.0, d)));
+            shot::take(shot::Shot { path: &path, size: size.unwrap_or((1920, 1080)), camera, style, edits, power, lamp, turning, hands, open, life, angel, needs, hiding, settings })
         }
         None if city.is_some() => Err("--city goes with --shot. The game itself reads city.txt beside the program.".into()),
         None => {

@@ -61,7 +61,7 @@ The city is too large to cross on foot: at a run, from a gate to the centre take
 
 A ride is paid for by the orb over the hall you leave, and the city goes on while you sleep: a minute for a short way, up to an hour for a long one.
 
-*The case against:* going anywhere at once makes a vast place small. Someone should also notice that a cage moved (M5).
+*The case against:* going anywhere at once makes a vast place small. Someone should also notice that a cage moved. So far nobody does, but a cage will not take fire to a gate.
 
 ### Three layers · Proposed
 
@@ -92,13 +92,17 @@ The first release should fully build **one** foundation (jasper) and hint at the
 
 ## 4. Playing it
 
-### The loop · Proposed
+### The loop · First version built
 
 1. **Survive below.** Warmth, water and food, found in places that are failing.
 2. **Climb.** The upper city holds what you need: power cells, medicine, keys, answers.
 3. **Leave a trail.** Everything you touch is disturbed, and the disturbance spreads.
 4. **Choose.** Clean up after yourself, let a district fail, or feed it from the reserve.
 5. **Get out before you are corrected.**
+
+*Built:* you start with about ten minutes of warmth and food. Grey caps, warm cells and linen lie in districts that fail, in the dark, and on the floor of jasper, and nowhere else. A district that was lost before you came lies 20 stadia in. Three notes lead from the gate to there, and down to a fire under the street. Three strips of linen wrap a brand, and whoever carries the fire out through a gate has won. Cages will not take it closer than 8 stadia, and Menders come for it, so the last stretch is a run.
+
+There is one thing to want, and it is small: one fire, in a city that could light a sky. What to do with the reserve comes later. The numbers are first guesses. A test plays the last run again and again: who steps aside half a second after the chime gets through, and who never does is caught.
 
 ### Power and entropy · Built
 
@@ -123,7 +127,7 @@ The numbers are at the top of `power.rs`. They are guesses until people have pla
 | Failing | Stains, wide cracks that burn, lights that go out one by one | Things to eat, places to hide, things that fall |
 | Dark | Black cracks, and your lamp. Light only from next door | No angels, and no help |
 
-The middle column is built, in style 7. The right one comes with M5 and M6.
+The middle column is built, in style 7. The right one is still to come, apart from what angels and finds already do.
 
 The important consequence is that **decay is where life is**. A perfect district has nothing in it for you.
 
@@ -135,14 +139,16 @@ There are about 22 million districts, and nearly all of them are perfect. Perfec
 
 *Built:* walking, running, climbing and open wounds make more disorder, and standing still makes less. Gold in your wounds makes less too: the more you are like them, the less you disturb. Under the street it counts for less than half. Breaking a statue or walling up a gatehouse disturbs a district at once, and putting it right takes back only half of that.
 
-There is no stealth meter. You add disorder to the district you stand in: more when you are warm, bleeding, running or carrying something rotten, and less when you are cold, washed and still. Angels follow disorder uphill to its source. Hiding means not being the untidiest thing in the room, which makes a filthy room the best place to hide.
+There is no meter for how much you disturb. You add disorder to the district you stand in: more when you are warm, bleeding, running or carrying something rotten, and less when you are cold, washed and still. Angels follow disorder uphill to its source. Hiding means not being the untidiest thing in the room, which makes a filthy room the best place to hide.
 
-### Angels · Proposed
+### Angels · Measurers and Menders built
 
 Maintenance intelligences. They speak gently and never lie. One mind stands above them, and is described below.
 
 - **Measurers** find you. They hold a gold rod to things and record how far off they are.
+  *Built:* one comes after about four minutes of walking through clean streets, sooner if you run or break things. It looks like one of the statues. It sees what moves, what is lit and what does not belong, and needs a while to be sure. Standing still without a lamp, or being somewhere filthy, makes you a part of the city. A line at the top of the screen shows how sure it is, because in first person you cannot see yourself as it does.
 - **Menders** fix you.
+  *Built:* rings within rings, six wings and a light. It follows, gathers itself with a chime, and rushes. From a quarter of a second before that it cannot turn. It gives up when it has lost you for a few seconds, or longer if you carry fire.
 - **Keepers** stand at the gates. They have not moved for a very long time.
 - **The Choir** decides what the reserve is spent on. It is asking itself whether you are worth it.
 
@@ -162,9 +168,9 @@ The main mind of the city is a figure like Michael. You meet it rarely. It is te
 
 *Open:* its name, and whether the Choir advises it or is part of it.
 
-### Healing makes you like them · Proposed
+### Healing makes you like them · First version built
 
-You cannot die here, because death is untidy. When you fall, you wake up mended. (For now a hard landing leaves a black scar instead, and mending is a key, so that both can be seen.)
+You cannot die here, because death is untidy. If you fall over from cold or hunger, they find you. A hard landing leaves a black scar.
 
 Each repair raises your **likeness**, from 0 to 12. Each step gives something and takes something, permanently, and shows on your body as [gold](#golden-seams--proposed):
 
@@ -173,9 +179,11 @@ Each repair raises your **likeness**, from 0 to 12. Each step gives something an
 - You no longer need to eat, and you can no longer taste.
 - You can read their writing, and you lose the colour red. The underlayer becomes nearly invisible to you.
 
+*Built:* a repair closes every open wound with gold, makes you warm and full, and raises likeness by one, and by one more for each wound up to three. So about six to ten of them are the end. You feel the cold less and disturb less. You also run a little slower each time, food gives you less, and from the fourth step on the color red goes, until fire is only pale. The abilities above are still to come.
+
 At 12 you are a citizen: perfect, content, and no longer a player. That is the losing state, and it is presented as a happy ending.
 
-There is a slower alternative. You can treat yourself with scavenged things, which leaves scars and weakness but no likeness.
+There is another way. Linen binds a wound, and it closes without gold and without likeness. *Built.*
 
 ### Endings · Proposed
 
@@ -183,6 +191,8 @@ There is a slower alternative. You can treat yourself with scavenged things, whi
 - **Spend it.** Put the whole reserve into one new beginning. The city goes dark, and something else starts.
 - **Be mended.** Reach 12.
 - **Walk out.** The gate is open. It always was.
+
+*Built:* being mended to the end, and walking out with the fire. After either, somebody new walks into the city as you left it, with what you broke and what you darkened. So losing costs a person and not the world.
 
 ---
 
@@ -228,7 +238,7 @@ What follows from it:
 - Gold on your hands is a little brighter than the light on it, and so is the line around an orb.
 - Gold stays rare. If a place has a lot of it, something has happened there.
 
-### Golden seams · Proposed
+### Golden seams · Built
 
 When an angel mends you, the wound closes as a fine seam of gold. A black scar you already had can turn to gold too. Every repair adds more, so you read your likeness on your own hands, and the city's offer of salvation needs no dialogue and no meter.
 
@@ -337,11 +347,12 @@ What falls into the lamp's map and the two nearest shadow maps is chosen piece b
 
 ### Light
 
-The city has no sun. Its light falls from the centre, as one distant light with real shadows. Nothing that casts a shadow moves yet, so the shadow maps are kept between frames (`shadows.rs`). Angels will need their own, drawn on top. The renderer works out how light a surface is, and the last pass turns that into the width of its lines.
+The city has no sun. Its light falls from the centre, as one distant light with real shadows. The city does not move, so its shadow maps are kept between frames (`shadows.rs`). Angels do, and cast a shadow only in the light of the lamp. The renderer works out how light a surface is, and the last pass turns that into the width of its lines.
 
 - *Now*: the distant light and its shadows, ambient light, screen-space occlusion, haze, and the player's lamp, which casts shadows of its own. Its map is drawn anew in every frame, because the lamp is carried.
 - *In the air*: sunlight in the haze is found in a pass of its own (`shafts.frag`), at half the resolution, where every pixel of a 4x4 block looks at other depths, and then averaged over the block. A pattern that stays on the screen while the city moves behind it makes solid stone seem to crawl.
 - *Now, too*: every light belongs to a cell of a district, and goes out with it (`district.glsl`). A dark district gets a little light from its neighbours.
+- *Small lights*: up to four without shadows (`Glow`), for flames, the lamps people left, and Menders.
 - *Later*: a volume of light probes, so that light comes around corners; fog that responds to local lights; real refraction in gems. Ray tracing only as an option.
 
 ### Menu and writing
@@ -358,7 +369,7 @@ A resolution below 100% draws the whole picture smaller and stretches it. Writin
 crates/world    the city: measurements, generation, streaming decisions. No graphics.
 crates/render   Vulkan. Knows about pieces and light, not about the game.
 crates/sound    everything you hear, calculated as it plays. Knows nothing about the city.
-crates/game     window, input, the player's body and hands, the log, and later angels and simulation.
+crates/game     window, input, the player's body and hands, what they need, angels, the story and the log.
 ```
 
 ---
@@ -378,6 +389,6 @@ crates/game     window, input, the player's body and hands, the log, and later a
 
 1. What is the archangel called, and what makes it come?
 2. Are there other people, or signs that there were? The premise is lonelier without them.
-3. Does the game ever speak in text, or is everything shown?
+3. How much does the game say in text? There are notes, and an ending of three paragraphs. More than that may be too much.
 4. How long should one playthrough last?
-5. Is there any combat, or only consequences?
+5. Is there any combat, or only consequences? So far there is none.

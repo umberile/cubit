@@ -33,11 +33,14 @@ pub struct Scene {
     pub speed: f32,
     /// How shut the eyes are.
     pub closed: f32,
+    /// How near something is that looks for you, and something that has found you.
+    pub watched: f32,
+    pub hunted: f32,
 }
 
 impl Default for Scene {
     fn default() -> Scene {
-        Scene { volume: 1.0, inside: 1.0, depth: 0.0, purity: 0.5, body: 1.0, effort: 0.0, speed: 0.0, closed: 0.0 }
+        Scene { volume: 1.0, inside: 1.0, depth: 0.0, purity: 0.5, body: 1.0, effort: 0.0, speed: 0.0, closed: 0.0, watched: 0.0, hunted: 0.0 }
     }
 }
 
@@ -68,4 +71,19 @@ pub enum Cue {
     Dark,
     /// An orb is empty.
     Orb,
+    /// Something small goes into a pocket.
+    Take,
+    Eat,
+    /// What was left in a cell, all at once.
+    Warm,
+    /// A strip of cloth is torn off.
+    Tear,
+    /// A page is turned.
+    Page,
+    /// Something has measured you, and calls.
+    Found,
+    /// Something that wants to help you gathers itself.
+    Gather,
+    /// A brand catches fire.
+    Fire,
 }

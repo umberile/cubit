@@ -19,4 +19,4 @@ pub use measure::{CUBIT, STADION};
 pub use piece::{Piece, Shape};
 pub use power::Power;
 pub use stream::{generate, wanted, wants, ChunkGeometry, ChunkId, TIERS};
-pub use styles::Style;
+pub use styles::{props, Style};

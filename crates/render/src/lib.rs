@@ -26,12 +26,12 @@ pub use hands::{HandPose, Hands, SEAMS};
 pub use meshes::{solid_shapes, Corner};
 
 pub use gpu::{Fallible, Hardware};
-pub use page::{Align, Face, Page, DIM, GOLD, PALE};
+pub use page::{wrapped, Align, Face, Page, DIM, GOLD, PALE};
 
 use ash::vk;
 use bytemuck::{Pod, Zeroable};
 use cubit_world::power::Near;
-use cubit_world::{ChunkGeometry, ChunkId, Shape, Style, TIERS};
+use cubit_world::{ChunkGeometry, ChunkId, Piece, Shape, Style, TIERS};
 use glam::{DVec3, Mat3, Mat4, Vec3};
 use cull::{Cut, Hiding, With};
 use gpu::{vk_err, whole, Buffer, Gpu, Image};
@@ -58,6 +58,13 @@ const MAX_DRAWS: usize = 65_536;
 /// Most geometry copied to the GPU in one frame, so that streaming cannot cause a hitch.
 const UPLOAD_BYTES: usize = 4 << 20;
 const NEAR: f32 = 0.05;
+/// How many pieces can move, and how many small lights there can be at once.
+pub const MOST_ACTORS: usize = 512;
+pub const GLOWS: usize = 4;
+/// The material of whatever gives light. See `props` in `cubit_world`.
+const SHINES: u8 = 11;
+/// Nothing that moves ever shrinks with its distance.
+const NEVER_SHRINKS: f32 = 1.0e7;
 /// The quads of a page. Its letters come after them.
 const PAGE_BYTES: usize = page::MOST_QUADS * size_of::<page::Quad>();
 /// Also written in shaders/common.glsl, with the reason.
@@ -81,9 +88,23 @@ pub struct Lamp {
 const LAMP_VIEW: f32 = 1.34;
 const LAMP_REACH: f32 = 260.0;
 
+/// How much wider than it is a hand is drawn, for its longer lens. Whatever it holds has to be as well.
+pub fn hand_width(fov_y: f32) -> f32 {
+    (fov_y * 0.5).tan() / (HAND_FOV * 0.5).tan()
+}
+
+/// A small light without shadows. `at` is relative to the camera, and after `reach` metres there is
+/// nothing left of it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Glow {
+    pub at: Vec3,
+    pub reach: f32,
+    pub color: Vec3,
+}
+
 /// A point of view.
 #[derive(Clone, Copy, Debug)]
-pub struct View {
+pub struct View<'a> {
     pub style: Style,
     pub position: DVec3,
     pub forward: Vec3,
@@ -101,6 +122,11 @@ pub struct View {
     pub closed: f32,
     /// How the districts around are doing.
     pub districts: Near,
+    /// Whatever moves or can be taken, relative to the camera. Only as many as `MOST_ACTORS`.
+    pub actors: &'a [Piece],
+    pub glows: [Glow; GLOWS],
+    /// How much of the colour red is gone.
+    pub faded: f32,
 }
 
 /// What the stages timed in `Stats` are.
@@ -175,6 +201,11 @@ struct FrameData {
     districts: [[f32; 4]; cubit_world::power::NEAR],
     first_district: f32,
     worn: f32,
+    /// Where each is and how far it reaches, and then its colour.
+    glows: [[[f32; 4]; 2]; GLOWS],
+    faded: f32,
+    /// Keeps the size a multiple of eight.
+    spare: f32,
 }
 
 #[repr(C)]
@@ -274,6 +305,8 @@ pub struct Renderer {
     targets: Option<Targets>,
     pipelines: Pipelines,
     output: Option<Output>,
+    /// Where the moving pieces of each frame in flight are kept among all the others.
+    actors: u32,
     /// Made when it is first switched on.
     hiding: Option<Hiding>,
     hides: bool,
@@ -310,6 +343,17 @@ pub struct Renderer {
     showing: f32,
     pub stats: Stats,
     gpu: Gpu,
+}
+
+impl Instance {
+    fn new(p: &Piece) -> Instance {
+        Instance {
+            pos: p.pos.into(),
+            half: p.half.into(),
+            rot: p.rot.to_array().map(|v| (v * 32767.0).round() as i16),
+            tag: p.shape.0 as u32 | (p.material as u32) << 8 | (p.seed as u32) << 16,
+        }
+    }
 }
 
 impl Renderer {
@@ -393,7 +437,7 @@ impl Renderer {
                 data: gpu.buffer("frame data", size_of::<FrameData>() as u64, U::STORAGE_BUFFER, host)?,
                 draws: gpu.buffer("draws", (MAX_DRAWS * size_of::<DrawData>()) as u64, U::STORAGE_BUFFER, host)?,
                 indirect: gpu.buffer("indirect", (MAX_DRAWS * size_of::<Indirect>()) as u64, U::INDIRECT_BUFFER, host)?,
-                staging: gpu.buffer("staging", UPLOAD_BYTES as u64, U::TRANSFER_SRC, host)?,
+                staging: gpu.buffer("staging", (UPLOAD_BYTES + MOST_ACTORS * size_of::<Instance>()) as u64, U::TRANSFER_SRC, host)?,
                 hands: gpu.buffer("hands", (hands.len() * size_of::<HandVertex>()) as u64, U::STORAGE_BUFFER, host)?,
                 page: gpu.buffer("page", (PAGE_BYTES + SHEET * SHEET) as u64, U::STORAGE_BUFFER, host)?,
                 printed: 0,
@@ -402,8 +446,11 @@ impl Renderer {
             });
         }
 
+        let mut pool = RangePool::new(MAX_INSTANCES);
+        let actors = pool.alloc((FRAMES * MOST_ACTORS) as u32).expect("it is empty");
         Ok(Renderer {
             targets: None,
+            actors,
             pipelines,
             output: Some(output),
             hiding: None,
@@ -422,7 +469,7 @@ impl Renderer {
             press: Press::new(),
             hands,
             hand_indices,
-            pool: RangePool::new(MAX_INSTANCES),
+            pool,
             chunks: HashMap::new(),
             uploads: VecDeque::new(),
             retired: Vec::new(),
@@ -531,12 +578,7 @@ impl Renderer {
         let packed: Arc<[Instance]> = geometry
             .pieces
             .iter()
-            .map(|p| Instance {
-                pos: p.pos.into(),
-                half: p.half.into(),
-                rot: p.rot.to_array().map(|v| (v * 32767.0).round() as i16),
-                tag: p.shape.0 as u32 | (p.material as u32) << 8 | (p.seed as u32) << 16,
-            })
+            .map(Instance::new)
             .collect();
         self.uploads.push_back(((style, id), packed.clone()));
         self.chunks.insert(
@@ -660,7 +702,7 @@ impl Renderer {
                 // Starts once the frame before has finished, or its work would be counted here too.
                 d.cmd_write_timestamp2(cmd, vk::PipelineStageFlags2::ALL_COMMANDS, timer, 0);
             }
-            self.upload(cmd, slot);
+            self.upload(cmd, slot, view.actors);
             let draws = self.prepare(view, slot);
             let quads = self.print(page, slot);
             self.record(cmd, slot, index as usize, view, &draws, quads);
@@ -746,7 +788,7 @@ impl Renderer {
         Ok(true)
     }
 
-    unsafe fn upload(&mut self, cmd: vk::CommandBuffer, slot: usize) {
+    unsafe fn upload(&mut self, cmd: vk::CommandBuffer, slot: usize, actors: &[Piece]) {
         let mut used = 0;
         let mut copies = Vec::new();
         while let Some((id, data)) = self.uploads.front() {
@@ -765,6 +807,16 @@ impl Renderer {
             });
             used += bytes.len();
             self.uploads.pop_front();
+        }
+        if !actors.is_empty() {
+            let moving: Vec<Instance> = actors.iter().take(MOST_ACTORS).map(Instance::new).collect();
+            let bytes: &[u8] = bytemuck::cast_slice(&moving);
+            self.frames[slot].staging.mapped()[UPLOAD_BYTES..UPLOAD_BYTES + bytes.len()].copy_from_slice(bytes);
+            copies.push(vk::BufferCopy {
+                src_offset: UPLOAD_BYTES as u64,
+                dst_offset: (self.actors as usize + slot * MOST_ACTORS) as u64 * size_of::<Instance>() as u64,
+                size: bytes.len() as u64,
+            });
         }
         if copies.is_empty() {
             return;
@@ -839,8 +891,26 @@ impl Renderer {
         let mut full = false;
         // With `each`, pieces are looked at one by one. That pays where a view is much smaller than a chunk.
         type Each<'a> = Option<&'a dyn Fn(Vec3, f32) -> bool>;
-        let mut pass = |seen: &dyn Fn(&Near) -> bool, each: Each, wanted: &dyn Fn(usize) -> bool, far: bool, slack: f32| -> DrawRange {
+        let first_actor = self.actors + (slot * MOST_ACTORS) as u32;
+        let mut pass = |seen: &dyn Fn(&Near) -> bool, each: Each, wanted: &dyn Fn(usize) -> bool, far: bool, slack: f32, moving: bool| -> DrawRange {
             let start = draws.len() as u32;
+            for (i, p) in view.actors.iter().take(MOST_ACTORS).enumerate().filter(|_| moving) {
+                // What shines throws no shadow.
+                if each.is_some() && p.material & 15 == SHINES {
+                    continue;
+                }
+                let (shape, away, radius) = (p.shape.0 as usize, p.pos.length(), p.half.length());
+                let mesh = match CARVED.iter().filter(|c| away > radius * **c).count() {
+                    0 if shapes.is_carved(shape) => &shapes.close[shape],
+                    0 | 1 => &shapes.near[shape],
+                    _ => &shapes.far[shape],
+                };
+                draws.push(DrawData { origin: [0.0; 3], radius: NEVER_SHRINKS });
+                let (index_count, first_index) = (mesh.len() as u32, mesh.start);
+                indirect.push(Indirect { index_count, instance_count: 1, first_index, vertex_offset: 0, first_instance: first_actor + i as u32 });
+                stats.pieces += 1;
+                stats.triangles += mesh.len() / 3;
+            }
             // Pieces begin to shrink at 0.8 of this. See scene.vert.
             let radius = |tier: usize| TIERS[tier].radius as f32 - slack / 0.8;
             for n in near.iter().filter(|n| seen(n)) {
@@ -892,8 +962,8 @@ impl Renderer {
         let in_view = |n: &Near| planes.iter().all(|p| n.mid.dot(*p) + n.half.dot(p.abs()) > 0.0);
         let is_glass = |shape: usize| glass.iter().any(|g| g.0 as usize == shape);
         let mut list = DrawList {
-            opaque: pass(&in_view, None, &|s| !is_glass(s), false, 0.0),
-            glass: pass(&in_view, None, &is_glass, false, 0.0),
+            opaque: pass(&in_view, None, &|s| !is_glass(s), false, 0.0, true),
+            glass: pass(&in_view, None, &is_glass, false, 0.0, false),
             cut: None,
             shadows: Vec::new(),
         };
@@ -913,7 +983,7 @@ impl Renderer {
                 // The wide maps cover nearly all of every chunk.
                 let each: Each = if i < 2 { Some(&each) } else { None };
                 // Glass casts no shadow.
-                let range = pass(&in_light, each, &|s| !is_glass(s), i > 0, shadows::slack(i));
+                let range = pass(&in_light, each, &|s| !is_glass(s), i > 0, shadows::slack(i), false);
                 list.shadows.push((i, range));
             }
         } else {
@@ -939,7 +1009,7 @@ impl Renderer {
                 let mid = mid - lamp.at;
                 mid.length() - radius < LAMP_REACH && planes.iter().all(|p| mid.dot(*p) + radius * long > 0.0)
             };
-            let range = pass(&in_light, Some(&each), &|s| !is_glass(s), false, 0.0);
+            let range = pass(&in_light, Some(&each), &|s| !is_glass(s), false, 0.0, true);
             list.shadows.push((LAMP_LAYER, range));
         }
         self.arrived.clear();
@@ -965,7 +1035,7 @@ impl Renderer {
         let projection = Mat4::perspective_infinite_reverse_rh(view.fov_y, aspect, NEAR);
         let f = &mut self.frames[slot];
         if let Some(hands) = &view.hands {
-            let wide = tan_y / (HAND_FOV * 0.5).tan();
+            let wide = hand_width(view.fov_y);
             let place = |p: Vec3| (right * p.x * wide + up * p.y * wide - forward * p.z) * HAND_SCALE;
             let out = bytemuck::cast_slice_mut(&mut f.hands.mapped()[..self.hands.len() * size_of::<HandVertex>()]);
             self.hands.pose(hands, out, place, Mat3::from_cols(right, up, -forward));
@@ -1010,6 +1080,9 @@ impl Renderer {
             lamp_proj: lamp_proj.to_cols_array(),
             batches,
             visible,
+            glows: view.glows.map(|g| [g.at.extend(g.reach).into(), g.color.extend(0.0).into()]),
+            faded: view.faded,
+            spare: 0.0,
         };
         f.data.mapped()[..size_of::<FrameData>()].copy_from_slice(bytemuck::bytes_of(&data));
         let bytes: &[u8] = bytemuck::cast_slice(&draws);

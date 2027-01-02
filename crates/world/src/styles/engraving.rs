@@ -40,6 +40,10 @@ enum Material {
     Ember = 9,
     /// Only in Tenebrae: what the reserve of the city is kept in.
     Vessel = 10,
+    /// Only in Tenebrae, and only on what moves. See `props`.
+    Flame = 11,
+    Cap = 12,
+    Cloth = 13,
 }
 
 impl From<Material> for u8 {

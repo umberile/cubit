@@ -93,5 +93,10 @@ void main() {
     }
     color = color * air.y + (SUN_COLOR * phase * air.x + haze * (1.0 - air.y)) * mix(1.0, 0.35, centreAt(F.inward));
     color += textureLod(bloomTex, inUv, 0.0).rgb * 0.08;
+    if (F.faded > 0.0) {
+        // Red is the first thing you lose. What is gold or the colour of stone stays as it is.
+        float red = color.r - max(color.g, color.b) * 1.25;
+        color.r -= max(red, 0.0) * F.faded;
+    }
     outColor = vec4(toScreen(tonemap(color * F.exposure)), 1.0);
 }

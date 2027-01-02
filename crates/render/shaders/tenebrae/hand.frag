@@ -68,6 +68,7 @@ void main() {
     vec3 light = SUN_COLOR * wrap * sun * 0.75 + fillOn(N, powerAt(F.height), inside, F.height, lit) * 0.50 * folds;
     // The lamp hangs below them, and comes back from whatever it falls on.
     light += F.lamp * LAMP * 0.15 * (0.25 + 0.75 * sat(dot(N, normalize(V - 0.55 * F.up - 0.45 * F.right)))) * folds;
+    light += glowsOn(inPos / HAND_SCALE, N) * 0.38 * folds;
     vec3 color = albedo * light;
     vec3 halfway = normalize(V + F.sun + vec3(0.0, 1e-4, 0.0));
     color += shine * SUN_COLOR * sun * pow(sat(dot(N, halfway)), 26.0);

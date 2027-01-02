@@ -9,16 +9,17 @@ use crate::lamp;
 use crate::log::{self, Tally};
 use crate::menu::{self, Act, Menu};
 use crate::player::{Event, Player};
+use crate::story::{Leaf, Story};
 use crate::settings::{Setting, Settings};
 use crate::travel::{self, Sheet};
 use crate::{shot::summary, streamer::Streamer, tour::Tour};
-use cubit_render::{Page, Renderer, View};
+use cubit_render::{hand_width, Page, Renderer, View};
 use cubit_sound::Cue;
 use cubit_world::city::{shade, Address};
 use cubit_world::measure::{cell_at, HALF_CITY};
 use cubit_world::power::Near;
 use cubit_world::stops::{stop_near, Stop};
-use cubit_world::{Style, STADION};
+use cubit_world::{Piece, Style, STADION};
 use glam::{IVec3, Vec3};
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -54,6 +55,9 @@ struct App {
     motion: Motion,
     player: Player,
     changes: Changes,
+    story: Story,
+    /// Everything that moves or can be taken, in this frame.
+    actors: Vec<Piece>,
     /// Out of the body: the camera goes wherever it likes.
     flying: bool,
     /// Space was pressed since the last frame.
@@ -121,7 +125,7 @@ pub fn open(start: Start) -> Result<(), String> {
     let mut player = Player::at(&camera, style, changes.edits.clone());
     changes.resume(&mut player, &mut camera, resume);
     if resume {
-        changes.greet(&settings.keys);
+        changes.greet();
     }
     let now = Instant::now();
     let mut app = App {
@@ -133,6 +137,8 @@ pub fn open(start: Start) -> Result<(), String> {
         motion: Motion::default(),
         player,
         changes,
+        story: Story::new(),
+        actors: Vec::new(),
         flying,
         jump: false,
         lamp,
@@ -281,6 +287,7 @@ impl App {
                     self.show(&cells);
                     self.flying = false;
                     self.motion.forget();
+                    self.story.forget();
                 }
                 self.menu = None;
                 self.capture(true);
@@ -313,8 +320,12 @@ impl App {
     /// Does what was chosen on the sheet.
     fn travel(&mut self, act: travel::Act) {
         if let travel::Act::Go(to) = act {
-            if let Some(from) = self.cage() {
-                self.player.leave(from, to);
+            let stops = Story::diverted(&self.changes.life, to);
+            if stops != to {
+                self.changes.say("The cage will not go nearer to the gate with fire in it.");
+            }
+            if let Some(from) = self.cage().filter(|from| *from != stops) {
+                self.player.leave(from, stops);
                 let km = self.player.journey.map_or(0.0, |j| j.km);
                 self.ears.cue(Cue::Cage);
                 for cue in self.changes.ride(&self.player, km) {
@@ -338,17 +349,42 @@ impl App {
         let awake = self.player.closed() < 0.5;
         let mut page = match &self.menu {
             Some(menu) => return menu.page(&self.settings, self.size()),
+            None if self.story.leaf.is_some() => return self.story.page(&self.settings.keys, self.size()).unwrap_or_default(),
             None if self.sheet.is_some() => return self.sheet.as_ref().unwrap().page(self.size()),
             None if self.tour.is_some() => return Page::default(),
             None if self.captured => match self.player.journey.filter(|_| !self.flying) {
                 Some(j) if j.is_asleep() => travel::dream(j.km, self.size()),
+                _ if self.is_told() && !self.changes.aiming && self.can_use() => {
+                    menu::note(&self.story.prompt(&self.changes, &self.player, &self.settings.keys).unwrap_or_default(), self.size())
+                }
                 _ if self.cage().is_some() && !self.changes.aiming => menu::note(&format!("Press {} to go somewhere else with this cage.", self.settings.keys.name(Action::Cage)), self.size()),
                 _ => Page::default(),
             },
             None => menu::note("Click to look around. Esc opens the menu.", self.size()),
         };
+        if self.is_told() && self.player.closed() < 0.9 {
+            self.story.print(&mut page, &self.changes.life, &self.settings.keys, self.size());
+        }
         self.changes.print(&mut page, self.size(), &self.settings.keys, self.streamer.style, self.flying, self.captured && awake);
         page
+    }
+
+    /// What was read is closed.
+    fn put_back(&mut self) {
+        if matches!(self.story.leaf.take(), Some(Leaf::Carried | Leaf::Citizen { .. })) {
+            self.motion.forget();
+            self.changes.greet_next();
+        }
+        self.ears.cue(Cue::Page);
+    }
+
+    /// Whether the story goes on. It waits while you fly, and in styles that are only there to be looked at.
+    fn is_told(&self) -> bool {
+        !self.flying && self.tour.is_none() && self.streamer.style == Style::PLAYED
+    }
+
+    fn can_use(&self) -> bool {
+        self.story.prompt(&self.changes, &self.player, &self.settings.keys).is_some()
     }
 
     fn start_tour(&mut self) {
@@ -389,14 +425,20 @@ impl App {
             return;
         }
         match action {
+            Some(Action::Cage) if self.is_told() && self.can_use() => {
+                if let Some(cue) = self.story.use_it(&mut self.changes, &mut self.player) {
+                    self.ears.cue(cue);
+                }
+            }
             Some(Action::Cage) => self.open_sheet(),
             Some(Action::Jump) => self.jump = true,
             Some(Action::Aim) => self.changes.aiming = self.captured,
             Some(Action::Look) => self.player.looking = !self.player.looking,
-            Some(Action::Mend) => {
-                if self.player.mend() {
-                    self.ears.cue(Cue::Mend);
-                    log::line(&format!("mended. Seams of gold: {}", self.player.wounds.gold()));
+            Some(a @ (Action::Mend | Action::Eat | Action::Warm)) => {
+                if self.is_told() && self.player.can_leave() {
+                    if let Some(cue) = self.story.consume(a, &mut self.changes, &mut self.player) {
+                        self.ears.cue(cue);
+                    }
                 }
             }
             Some(Action::Leave) => {
@@ -473,12 +515,13 @@ impl App {
     /// Returns whether it is time to close.
     fn frame(&mut self) -> Result<bool, String> {
         let page = self.page();
+        let told = self.is_told();
         let Some(renderer) = &mut self.renderer else { return Ok(false) };
         let now = Instant::now();
         let ms = (now - self.last).as_secs_f32() * 1e3;
         // After a pause, continue from where we were instead of leaping.
         let dt = (now - self.last).min(Duration::from_millis(100)).as_secs_f64();
-        let paused = self.menu.is_some() || self.sheet.is_some();
+        let paused = self.menu.is_some() || self.sheet.is_some() || self.story.leaf.is_some();
         self.time += if paused { 0.0 } else { dt };
         self.last = now;
 
@@ -514,7 +557,7 @@ impl App {
             let (sin, cos) = self.camera.yaw.sin_cos();
             let (ahead, right) = (Vec3::new(-cos, 0.0, sin), Vec3::new(-sin, 0.0, -cos));
             let walk = (ahead * push.z + right * push.x).clamp_length_max(1.0);
-            let wish = Wish { walk, run: fast, jump, climb };
+            let wish = Wish { walk, run: fast, jump, climb, slow: if told { self.changes.life.slow() } else { 0.0 } };
             let settled = self.streamer.is_settled() && renderer.is_settled() && self.next.is_none();
             self.player.wait(settled, ms / 1e3);
             event = self.player.step(&wish, dt as f32);
@@ -553,6 +596,13 @@ impl App {
                 }
                 self.leaks = self.player.solids.leaks;
             }
+        }
+        if told && !paused {
+            for cue in self.story.step(&mut self.changes, &mut self.player, &mut self.camera, self.lamp, dt as f32) {
+                self.ears.cue(cue);
+            }
+        } else if !told {
+            self.story.forget();
         }
         if self.camera.position.distance(before) > 1000.0 * dt + 1.0 && !(self.flying && self.tour.is_none()) {
             self.motion.forget();
@@ -595,21 +645,32 @@ impl App {
             self.ears.hold();
         } else {
             self.carried.follow(forward, pace, dt as f32);
-            self.ears.follow(self.camera.position, &districts, (!self.flying).then_some((&self.player, event)), dt as f32);
+            self.ears.follow(self.camera.position, &districts, (!self.flying).then_some((&self.player, event)), self.story.heard(self.camera.position), dt as f32);
         }
+        self.player.grips = told && self.changes.life.ember;
+        let hands = (!self.flying).then(|| self.player.hands(time));
+        self.actors.clear();
+        let hand = hands.map(|h| (h.poses[0], hand_width(self.settings.fov_y())));
+        let shown = self.streamer.style == Style::PLAYED && self.tour.is_none();
+        let glows = if shown { self.story.show(&self.changes.life, &districts, &self.camera, hand, time, &mut self.actors) } else { Default::default() };
+        // Somebody who is about to fall over does not see much either.
+        let sways = if told { self.changes.life.sways() } else { 0.0 };
         renderer.render(&View {
             style: self.streamer.style,
             position: self.camera.position,
             forward,
             fov_y: self.settings.fov_y(),
             time,
-            exposure: EXPOSURE * self.settings.exposure() * (1.0 - closed),
+            exposure: EXPOSURE * self.settings.exposure() * (1.0 - closed) * (1.0 - 0.7 * sways * (0.75 + 0.25 * (time * 2.1).sin())),
             lamp: self.lamp.then(|| self.carried.light(strides, time, lamp::axes(forward))),
             turn: self.motion.turn,
             velocity: self.motion.velocity,
-            hands: (!self.flying).then(|| self.player.hands(time)),
+            hands,
             closed,
             districts,
+            actors: &self.actors,
+            glows,
+            faded: if shown { self.changes.life.faded() } else { 0.0 },
         }, &page)?;
         self.note(now, ms);
         if let (true, Some(renderer)) = (toured, &self.renderer) {
@@ -756,7 +817,12 @@ impl ApplicationHandler for App {
                         self.act(act);
                     }
                     Some(menu) => menu.release(),
-                    None if pressed && self.tour.is_none() => self.capture(true),
+                    None if pressed && self.tour.is_none() => {
+                        if self.captured && self.story.leaf.is_some() {
+                            self.put_back();
+                        }
+                        self.capture(true);
+                    }
                     None => {}
                 }
             }
@@ -768,7 +834,7 @@ impl ApplicationHandler for App {
                     }
                 } else if state == ElementState::Released {
                     self.release(input);
-                } else if self.captured && self.held.insert(input) {
+                } else if self.captured && self.story.leaf.is_none() && self.held.insert(input) {
                     self.press(input);
                 }
             }
@@ -797,6 +863,13 @@ impl ApplicationHandler for App {
                         let leave = self.settings.keys.get(Action::Cage) == Input::Key(code);
                         let act = self.sheet.as_mut().unwrap().key(code, event.repeat, fast, leave);
                         self.travel(act);
+                    }
+                    return;
+                }
+                if self.story.leaf.is_some() && event.state == ElementState::Pressed && code != KeyCode::F11 {
+                    let closes = [KeyCode::Escape, KeyCode::Enter].contains(&code) || self.settings.keys.get(Action::Cage) == Input::Key(code);
+                    if closes && !event.repeat {
+                        self.put_back();
                     }
                     return;
                 }

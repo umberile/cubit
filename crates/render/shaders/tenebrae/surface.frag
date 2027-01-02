@@ -21,7 +21,8 @@ layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outNormal;
 
 // Must match `Material` in crates/world/src/styles/engraving.rs, and the shapes there.
-const uint FIGURE = 2, FEATHER = 3, STREET = 4, JASPER = 5, IRON = 6, TIMBER = 7, LIGHT = 8, EMBER = 9, VESSEL = 10;
+const uint FIGURE = 2, FEATHER = 3, STREET = 4, JASPER = 5, IRON = 6, TIMBER = 7, LIGHT = 8, EMBER = 9, VESSEL = 10, FLAME = 11, CAP = 12,
+           CLOTH = 13;
 const uint BLOCK = 0, ARCH = 2, COLOSSUS = 4, WING = 5, ANGEL = 6, ROUND = 10, STAIR = 11, VEILED = 16, PLINTH = 18, CORNICE = 19,
            BALUSTER = 20, FLUTED = 21, JAMB = 22, RAIL = 23, DOOR = 24;
 // The mark of an arch with a line of gold along its inner edge.
@@ -87,7 +88,7 @@ void main() {
     vec3 a = abs(N);
     bool flatways = a.y > max(a.x, a.z);
     bool figure = material == FIGURE || material == FEATHER;
-    bool stone = !figure && material != IRON && material != TIMBER && material != LIGHT && material != EMBER && material != VESSEL;
+    bool stone = !figure && material != IRON && material != TIMBER && material != LIGHT && material != EMBER && material < VESSEL;
     bool even = max(abs(inLocalNormal.x), max(abs(inLocalNormal.y), abs(inLocalNormal.z))) > 0.999;
     vec2 uv = flatways ? W.xz : (a.x > a.z ? W.zy : W.xy);
     vec2 px = max(fwidth(uv), vec2(1e-5));
@@ -312,6 +313,30 @@ void main() {
         albedo = vec3(0.02);
         // A dead machine is black.
         glow = GLOW * 5.0 * lit;
+    } else if (material == FLAME) {
+        // Whatever shines by itself, whoever pays for the light. Hottest where you look into the middle of it.
+        float deep = pow(sat(dot(N, V)), 1.5), up = sat(0.5 + 0.5 * inLocal.y / inHalf.y);
+        float lick = mark == 0 ? noise3(vec3(inLocal.xz / inHalf.xz * 1.6, up * 3.0 - F.time * 2.6 + seed * 40.0)) : 0.0;
+        albedo = vec3(0.02);
+        glow = mark == 1 ? GOLD * (0.35 + 0.75 * deep)
+             : mark == 3 ? vec3(3.4, 2.7, 1.7) * (0.45 + 0.8 * deep)
+             : mark == 2 ? vec3(1.0, 0.76, 0.44) * (0.35 + 0.95 * deep)
+             : mix(vec3(0.95, 0.17, 0.015), vec3(1.75, 1.05, 0.33), smoothstep(0.15, 0.95, deep * (1.15 - 0.75 * up) + 0.55 * (lick - 0.5))) * mix(1.55, 0.95, up);
+    } else if (material == CAP) {
+        // Alive, and so it does not look like anything else here.
+        float gills = 0.5 + 0.5 * sin(atan(inLocal.z, inLocal.x) * 34.0);
+        albedo = mix(vec3(0.52, 0.47, 0.38), vec3(0.30, 0.22, 0.16), N.y < 0.0 ? 0.4 + 0.6 * gills : 0.5 * smoothstep(0.35, 0.7, noise3(inLocal * 24.0 / max(inHalf.x, 0.05) * 0.1 + seed * 50.0)));
+        glow = vec3(0.030, 0.050, 0.042) * (1.0 - lit * 0.8) * (N.y < 0.0 ? 1.6 : 0.7);
+        polish = 0.2;
+    } else if (material == CLOTH) {
+        vec2 thread = (abs(inLocalNormal.y) > 0.7 ? inLocal.xz : inLocal.xy + inLocal.z) / 0.006;
+        float weave = mix(0.5 + 0.5 * sin(thread.x) * sin(thread.y), 0.5, smoothstep(0.15, 0.5, near / 0.006));
+        albedo = vec3(0.50, 0.455, 0.385) * (0.82 + 0.3 * weave) * (0.85 + 0.3 * fbm(inLocal * 9.0 + seed * 20.0, near * 9.0));
+        if (mark == 1) {
+            // Somebody has written on it.
+            float line = fract(inLocal.z / 0.022), word = noise3(vec3(inLocal.x * 120.0, floor(inLocal.z / 0.022) * 7.0, seed * 9.0));
+            albedo = vec3(0.60, 0.56, 0.47) * (1.0 - 0.6 * smoothstep(0.35, 0.5, line) * smoothstep(0.75, 0.6, line) * smoothstep(0.35, 0.45, word) * (1.0 - smoothstep(0.004, 0.02, near)));
+        }
     }
 
     // ---- Light ----
@@ -363,9 +388,12 @@ void main() {
     // Eyes that are used to the dark make more of it.
     color += albedo * LAMP * mix(2.3, mix(3.0, 1.5, powerAt(height)), lit) * lampOn(inPos, M) * mix(0.4, 1.0, open);
 
+    vec3 glows = glowsOn(inPos, M);
+    color += albedo * glows * mix(0.5, 1.0, open);
+
     if (gold > 0.0) {
         // Leaf: it takes its light from the same places, and gives a little more than it takes.
-        vec3 leaf = GOLD * (0.34 + 0.50 * sun * strength + 0.35 * pow(sat(dot(N, V)), 3.0)) * mix(0.35, 1.0, powerAt(height)) * mix(0.14, 1.0, lit) * mix(0.5, 1.0, inside);
+        vec3 leaf = GOLD * (0.34 + 0.50 * sun * strength + 0.35 * pow(sat(dot(N, V)), 3.0)) * mix(0.35, 1.0, powerAt(height)) * mix(0.14, 1.0, lit) * mix(0.5, 1.0, inside) + GOLD * (glows + LAMP * 1.2 * lampOn(inPos, M)) * 0.5;
         color = mix(color, leaf, gold);
         bounce *= 1.0 - gold;
     }

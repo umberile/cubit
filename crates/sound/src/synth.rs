@@ -70,6 +70,8 @@ pub struct Synth {
     muffle: [Filter; 2],
     hall: Hall,
     time: f32,
+    /// Of what follows you: three notes for one kind, and four for the other.
+    voices: [f32; 7],
 }
 
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
@@ -112,6 +114,7 @@ impl Synth {
             muffle: Default::default(),
             hall: Hall::new(rate),
             time: 0.0,
+            voices: [0.0; 7],
         }
     }
 
@@ -243,6 +246,53 @@ impl Synth {
                     self.ring(49.0, 0.55 * loud, 0.5, 0.002, at);
                     self.ring(98.0, 0.22 * loud, 0.25, 0.002, at);
                     self.burst(340.0, 0.9, 0.40 * loud, 0.05, 0.001, at);
+                }
+            }
+            Cue::Take | Cue::Tear | Cue::Page => {
+                let (pitch, lasts) = match cue {
+                    Cue::Take => (900.0, 0.05),
+                    Cue::Tear => (2100.0, 0.16),
+                    _ => (3200.0, 0.09),
+                };
+                for i in 0..3 {
+                    let at = Place { pan: self.dice.range(-0.2, 0.3), far: 0.1, after: i as f32 * 0.07 };
+                    let pitch = pitch * self.dice.range(0.85, 1.2);
+                    self.burst(pitch, 0.7, 0.13, lasts, 0.012, at);
+                }
+            }
+            Cue::Eat => {
+                for i in 0..4 {
+                    let at = Place { pan: 0.0, far: WITHIN, after: i as f32 * 0.33 };
+                    let pitch = self.dice.range(520.0, 900.0);
+                    self.burst(pitch, 1.1, 0.26, 0.030, 0.004, at);
+                    self.burst(pitch * 2.6, 0.9, 0.10, 0.018, 0.002, Place { after: at.after + 0.05, ..at });
+                }
+            }
+            Cue::Warm | Cue::Fire => {
+                let at = Place { pan: 0.15, far: 0.15, after: 0.0 };
+                self.burst(480.0, 0.6, 0.45, 0.45, 0.10, at);
+                self.ring(164.8, 0.10, 0.9, 0.12, at);
+                self.ring(247.0, 0.07, 0.8, 0.16, at);
+                if cue == Cue::Fire {
+                    for i in 0..9 {
+                        let at = Place { after: 0.2 + i as f32 * 0.11 * self.dice.range(0.6, 1.5), ..at };
+                        let pitch = self.dice.range(1300.0, 3600.0);
+                        self.burst(pitch, 1.4, 0.16, 0.007, 0.0004, at);
+                    }
+                }
+            }
+            Cue::Found => {
+                // A great bell, and one that answers from high above.
+                let at = Place { pan: 0.0, far: 0.55, after: 0.0 };
+                for (ratio, loud, lasts) in [(0.5, 0.30, 2.3), (1.0, 0.34, 2.2), (1.2, 0.20, 2.0), (1.5, 0.14, 1.9), (2.0, 0.20, 1.7), (2.67, 0.10, 1.2)] {
+                    self.ring(196.0 * ratio, loud, lasts, 0.003, at);
+                    self.ring(392.0 * ratio, loud * 0.3, lasts * 0.7, 0.02, Place { far: 0.9, after: 1.1, ..at });
+                }
+            }
+            Cue::Gather => {
+                for i in 0..7 {
+                    let at = Place { pan: 0.0, far: 0.35, after: i as f32 * 0.11 };
+                    self.ring(330.0 * 1.122f32.powi(i), 0.09, 0.30, 0.05, at);
                 }
             }
             Cue::Orb => {
@@ -401,6 +451,29 @@ impl Synth {
         out.map(|v| v * 0.035 * now.inside)
     }
 
+    /// What a Measurer sounds like is a wet finger on glass, never quite in tune with itself. A Mender is a
+    /// choir, and it is beautiful.
+    fn voices(&mut self) -> [f32; 2] {
+        let now = self.now;
+        if now.watched + now.hunted < 1e-4 {
+            return [0.0; 2];
+        }
+        let mut out = [0.0; 2];
+        let pulse = 0.62 + 0.38 * (self.time * TAU * mix(0.9, 2.6, now.hunted)).sin();
+        let notes = [(1318.5, 0.5), (1324.3, 0.5), (1975.5, 0.16), (220.0, 1.0), (277.2, 0.7), (329.6, 0.7), (659.3, 0.35)];
+        for (i, (phase, (pitch, loud))) in self.voices.iter_mut().zip(notes).enumerate() {
+            let sings = 1.0 + 0.004 * (self.time * (4.6 + 0.3 * i as f32)).sin();
+            *phase = (*phase + pitch * sings / self.rate).fract();
+            let wave = (*phase * TAU).sin();
+            let much = if i < 3 { 0.030 * now.watched * (0.7 + 0.3 * (self.time * 0.8).sin()) } else { 0.075 * now.hunted * pulse };
+            let v = (wave + 0.3 * (*phase * 2.0 * TAU).sin()) * loud * much;
+            let side = if i % 2 == 0 { 0.62 } else { 0.38 };
+            out[0] += v * side;
+            out[1] += v * (1.0 - side);
+        }
+        out
+    }
+
     fn groans(&mut self, dt: f32) -> Option<(f32, f32)> {
         let rate = self.rate;
         let g = self.groan.as_mut()?;
@@ -437,6 +510,8 @@ impl Synth {
                 (&mut now.effort, to.effort),
                 (&mut now.speed, to.speed),
                 (&mut now.closed, to.closed),
+                (&mut now.watched, to.watched),
+                (&mut now.hunted, to.hunted),
             ] {
                 *v += (to - *v) * much;
             }
@@ -490,10 +565,11 @@ impl Synth {
         let bright = mix(5200.0, 2100.0, now.depth);
         let tail = self.hall.run(far.map(|v| v * now.inside), lasts, bright);
         let chord = self.chord();
+        let voices = self.voices();
         let breath = self.breathe(dt);
         let shut = (1.0 - now.closed).powi(2);
         std::array::from_fn(|i| {
-            let world = near[i] + tail[i] * 0.62 + chord[i];
+            let world = near[i] + tail[i] * 0.62 + chord[i] + voices[i];
             // Out cold, you hear it as if from under water.
             let muffled = self.muffle[i].run(world, (230.0 + 17_000.0 * shut) / self.rate, 0.7).0;
             ((muffled + within[i] + breath * 6.2) * now.volume).tanh()
@@ -522,9 +598,9 @@ mod tests {
     #[test]
     fn everything_at_once_stays_finite_and_below_the_limit() {
         let mut s = Synth::new(RATE);
-        s.set(Scene { depth: 1.0, effort: 1.0, speed: 55.0, ..Scene::default() });
+        s.set(Scene { depth: 1.0, effort: 1.0, speed: 55.0, watched: 1.0, hunted: 1.0, ..Scene::default() });
         for i in 0..200 {
-            s.cue([Cue::Step(8.5), Cue::Hand, Cue::Land(20.0), Cue::Break, Cue::Wake, Cue::Mend, Cue::Smash, Cue::Chain, Cue::Stones, Cue::Cage, Cue::Dark, Cue::Orb][i % 12]);
+            s.cue([Cue::Step(8.5), Cue::Hand, Cue::Land(20.0), Cue::Break, Cue::Wake, Cue::Mend, Cue::Smash, Cue::Chain, Cue::Stones, Cue::Cage, Cue::Dark, Cue::Orb, Cue::Take, Cue::Eat, Cue::Warm, Cue::Tear, Cue::Page, Cue::Found, Cue::Gather, Cue::Fire][i % 20]);
             assert!(hear(&mut s, 0.02).iter().flatten().all(|v| v.is_finite() && v.abs() < 1.0));
         }
         // And it all fades away again.

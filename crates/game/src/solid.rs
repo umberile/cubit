@@ -178,6 +178,18 @@ pub struct Solids {
     pub leaks: u32,
 }
 
+/// What is near somebody who is not you. Only what is loaded around you can be in it.
+pub struct Surroundings {
+    base: DVec3,
+    near: Vec<Placed>,
+}
+
+impl Default for Surroundings {
+    fn default() -> Surroundings {
+        Surroundings { base: DVec3::INFINITY, near: Vec::new() }
+    }
+}
+
 /// How far into solid cells styles carve their arches and steps, across and down, in metres. Past
 /// this the plan itself pushes back, so that a crack in the walls is never a way out of the city.
 const CARVED: DVec3 = DVec3::new(100.0, 20.0, 100.0);
@@ -246,7 +258,14 @@ impl Solids {
             }
         }
         self.base = at;
-        self.near.clear();
+        let mut near = std::mem::take(&mut self.near);
+        self.fill(at, &mut near);
+        self.near = near;
+    }
+
+    /// Gathers every piece that is within reach of a place.
+    fn fill(&self, at: DVec3, near: &mut Vec<Placed>) {
+        near.clear();
         for ((c, _), pieces) in &self.cells {
             let origin = (cell_origin(*c) - at).as_vec3();
             for p in pieces {
@@ -257,10 +276,31 @@ impl Solids {
                 }
                 let placed = Placed::new(p, origin);
                 if (pos.abs() - placed.extent).max_element() <= REACH {
-                    self.near.push(placed);
+                    near.push(placed);
                 }
             }
         }
+    }
+
+    /// The deepest place where somebody else overlaps something, and keeps their surroundings up to date.
+    pub fn touch_other(&self, around: &mut Surroundings, body: &Capsule) -> Option<Contact> {
+        if (body.feet - around.base).abs().max_element() > REACH as f64 * 0.4 {
+            around.base = body.feet;
+            self.fill(body.feet, &mut around.near);
+        }
+        self.press_from(around.base, &around.near, body, |_| true)
+    }
+
+    /// Whether nothing stands between two places.
+    pub fn is_clear(&self, from: DVec3, to: DVec3) -> bool {
+        let way = (to - from).as_vec3();
+        let far = way.length();
+        far < 0.01 || self.cast(from, way / far, far - 0.05).is_none()
+    }
+
+    /// The top of whatever is under a place, if that is no further down than `deep`.
+    pub fn floor_under(&self, at: DVec3, deep: f32) -> Option<f64> {
+        self.cast(at, Vec3::NEG_Y, deep).map(|(down, _)| at.y - down as f64)
     }
 
     /// The deepest place where the capsule overlaps something.
@@ -281,7 +321,12 @@ impl Solids {
 
     /// The deepest place where the capsule overlaps one of these pieces.
     fn press(&self, pieces: &[Placed], body: &Capsule, counts: impl Fn(Vec3) -> bool) -> Option<Contact> {
-        let low = (body.feet - self.base).as_vec3() + Vec3::Y * body.radius;
+        self.press_from(self.base, pieces, body, counts)
+    }
+
+    /// The same for pieces that were gathered around another place.
+    fn press_from(&self, base: DVec3, pieces: &[Placed], body: &Capsule, counts: impl Fn(Vec3) -> bool) -> Option<Contact> {
+        let low = (body.feet - base).as_vec3() + Vec3::Y * body.radius;
         let high = low + Vec3::Y * (body.height - 2.0 * body.radius);
         let middle = (low + high) * 0.5;
         let size = Vec3::new(body.radius, body.height * 0.5, body.radius);

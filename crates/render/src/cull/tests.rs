@@ -43,7 +43,7 @@ fn look(yaw: f32, pitch: f32) -> Vec3 {
     Vec3::new(-cy * cp, sp, sy * cp)
 }
 
-fn view(style: Style, position: DVec3, forward: Vec3) -> View {
+fn view(style: Style, position: DVec3, forward: Vec3) -> View<'static> {
     View {
         style,
         position,
@@ -57,10 +57,13 @@ fn view(style: Style, position: DVec3, forward: Vec3) -> View {
         hands: None,
         closed: 0.0,
         districts: Default::default(),
+        actors: &[],
+        glows: Default::default(),
+        faded: 0.0,
     }
 }
 
-fn at(style: Style, hall: Address, (place, [yaw, pitch]): ([f64; 3], [f32; 2])) -> View {
+fn at(style: Style, hall: Address, (place, [yaw, pitch]): ([f64; 3], [f32; 2])) -> View<'static> {
     view(style, hall.place(place), look(yaw, pitch))
 }
 

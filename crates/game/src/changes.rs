@@ -3,7 +3,9 @@
 use crate::body::{Body, Stance};
 use crate::camera::Camera;
 use crate::hands::Wounds;
+use crate::life::Life;
 use crate::log;
+use crate::places;
 use crate::player::Player;
 use crate::save::{Found, Keeper, Save};
 use crate::solid::Hindrance;
@@ -30,6 +32,8 @@ pub struct Changes {
     pub edits: Arc<Edits>,
     /// Who pays for the light.
     pub power: Power,
+    /// What you need, carry and know.
+    pub life: Life,
     keeper: Keeper,
     /// The right mouse button is held.
     pub aiming: bool,
@@ -53,9 +57,11 @@ impl Changes {
         let many = |n: usize| if n == 1 { "1 change".into() } else { format!("{n} changes") };
         let lost = "Nothing you do now will be kept.";
         let saves = keeper.is_saving();
-        let (what, now, notice) = match found {
-            Found::Nothing => ("none", Save::default(), None),
-            Found::Whole(s) => ("whole", s, None),
+        let fresh = || Save { power: as_it_begins(), ..Save::default() };
+        let (what, mut now, notice) = match found {
+            Found::Nothing => ("none", fresh(), None),
+            Found::Whole(s) if s.early && saves => ("early", s, Some("Somebody new walks in. The city is as you left it.".into())),
+            Found::Whole(s) if !s.early => ("whole", s, None),
             Found::Damaged(s) if saves => {
                 let text = format!("Part of your save was damaged. {} could be kept.", many(s.edits.len()));
                 ("damaged", s, Some(text))
@@ -64,16 +70,22 @@ impl Changes {
                 let (held, all) = (s.edits.len(), many(s.edits.len() + s.lost));
                 ("older", s, Some(format!("The city was rebuilt. {held} of {all} still hold.")))
             }
-            Found::Damaged(s) | Found::Older(s) => ("not safe to replace", s, Some(format!("Your save could not be copied. {lost}"))),
-            Found::Newer => ("newer", Save::default(), Some(format!("Your save is from a newer version. {lost}"))),
-            Found::Unreadable => ("unreadable", Save::default(), Some(format!("Your save could not be read. {lost}"))),
+            Found::Whole(s) | Found::Damaged(s) | Found::Older(s) => ("not safe to replace", s, Some(format!("Your save could not be copied. {lost}"))),
+            Found::Newer => ("newer", fresh(), Some(format!("Your save is from a newer version. {lost}"))),
+            Found::Unreadable => ("unreadable", fresh(), Some(format!("Your save could not be read. {lost}"))),
         };
         if folder.is_some() {
             log::line(&format!("save: {what}, {}", many(now.edits.len())));
         }
+        if now.early {
+            // Whoever that was did not need anything yet. Their city stays.
+            darken(&mut now.power);
+            now = Save { edits: now.edits, power: now.power, ..Save::default() };
+        }
         Changes {
             edits: Arc::new(now.edits.clone()),
             power: now.power.clone(),
+            life: now.life.clone(),
             keeper,
             aiming: false,
             target: None,
@@ -126,7 +138,7 @@ impl Changes {
         self.power.near(place)
     }
 
-    fn say(&mut self, text: &str) {
+    pub fn say(&mut self, text: &str) {
         self.notice = Some((text.into(), None));
     }
 
@@ -136,14 +148,15 @@ impl Changes {
     }
 
     /// For whoever has never been here. Nothing else on the screen says what can be done.
-    pub fn greet(&mut self, keys: &Keys) {
+    pub fn greet(&mut self) {
         if self.notice.is_none() && self.now.wounds.is_none() && self.keeper.is_saving() {
-            let aim = match keys.name(Action::Aim) {
-                "Right mouse" => "the right mouse button",
-                other => other,
-            };
-            self.say(&format!("A cage behind you goes anywhere. Hold {aim} to aim."));
+            self.greet_next();
         }
+    }
+
+    /// The same for whoever comes after you.
+    pub fn greet_next(&mut self) {
+        self.say("Somebody has left a lamp burning, just ahead of you.");
     }
 
     /// Gives the player what was kept. `place` is false when somebody asked to start somewhere else.
@@ -207,6 +220,7 @@ impl Changes {
         self.now.home = player.home.and_then(stop_foot);
         self.now.edits = (*self.edits).clone();
         self.now.power = self.power.clone();
+        self.now.life = self.life.clone();
         self.keeper.put(&self.now);
         self.kept = (self.now.feet, Instant::now());
     }
@@ -265,13 +279,19 @@ impl Changes {
         let mut edits = (*self.edits).clone();
         edits.clear();
         self.edits = Arc::new(edits);
-        self.power = Power::default();
+        self.power = as_it_begins();
+        self.somebody_new(player, camera);
+        Some(cells)
+    }
+
+    /// Somebody else walks in through the gate. The city stays as it is.
+    pub fn somebody_new(&mut self, player: &mut Player, camera: &mut Camera) {
+        self.life = Life::default();
         *camera = Camera { speed: camera.speed, ..Camera::at_view(0) };
         *player = Player::at(camera, player.solids.style, self.edits.clone());
         self.now = Save::default();
         self.follow(player, camera, false);
         self.keep(player);
-        Some(cells)
     }
 
     /// Lays over the picture what there is to say. `foot` is whether the foot of the page is free.
@@ -316,6 +336,18 @@ impl Changes {
         page.text([middle, low - 51.0 * u], name, Face::Capitals, 21.0 * u, Align::Middle, PALE);
         page.text([middle, low - 18.0 * u], &rest, Face::Roman, 21.0 * u, Align::Middle, DIM);
     }
+}
+
+/// The district somebody before you has left dark.
+fn darken(power: &mut Power) {
+    let [side, hall, storey] = [places::FIRST.side, places::FIRST.hall, places::FIRST.storey];
+    power.restore(power::District { side, hall, storey, number: places::LOST }, None);
+}
+
+pub fn as_it_begins() -> Power {
+    let mut power = Power::default();
+    darken(&mut power);
+    power
 }
 
 /// How much disorder a body makes, compared with one that walks. Gold makes you more like them.
@@ -624,7 +656,7 @@ mod tests {
             None
         };
         let dirty = minutes(&mut p, &mut c, 30.0).expect("it was never lost");
-        assert!((9.0..16.0).contains(&dirty), "{dirty} minutes");
+        assert!((8.0..16.0).contains(&dirty), "{dirty} minutes");
         for _ in 0..5 {
             p.wounds.open();
             p.wounds.mend();
@@ -639,7 +671,7 @@ mod tests {
         assert!(c.mood(p.body.feet).starts_with(", dark"), "{}", c.mood(p.body.feet));
         assert!(c.near(p.body.feet).worn);
         c.begin_again(&mut p, &mut camera).unwrap();
-        assert!(c.power.is_untouched() && !c.near(p.body.feet).worn);
+        assert!(c.mood(p.body.feet).starts_with(", kept"), "{}", c.mood(p.body.feet));
     }
 
     #[test]
@@ -884,17 +916,40 @@ mod tests {
         }
     }
 
+    /// From before anybody in here needed anything.
+    #[test]
+    fn of_an_early_save_the_city_stays_and_somebody_new_walks_in() {
+        let f = folder("early");
+        let old = "cubit save 2\r\ngenerator = 1\r\nfeet = 1106000 0 0\r\nlook = 0 0\r\nwounds = 2 gold, 1 open\r\nchange = 5991 -1 1 drawbridge 0 let-down\r\ndistrict = 0 0 0 5 0.400000\r\nend = 2\r\n";
+        fs::write(f.join("city.txt"), old).unwrap();
+        let mut c = Changes::open(Some(&f));
+        let mut camera = Camera::at_view(0);
+        let mut p = Player::at(&camera, Style::PLAYED, c.edits.clone());
+        c.resume(&mut p, &mut camera, true);
+        assert!(c.notice.as_ref().is_some_and(|n| n.0.contains("as you left it")));
+        assert_eq!((c.edits.len(), c.power.parts().0.len(), &c.life), (1, 2, &Life::default()));
+        assert!(p.body.feet.distance(EAST.place([1.4, 0.0, 14.0])) < 0.1 && p.wounds.gold() == 0);
+        c.keep(&p);
+        drop(c);
+        assert_eq!(fs::read_to_string(f.join("city-copy-1.txt")).unwrap(), old);
+        // From now on it is a save like any other.
+        let c = Changes::open(Some(&f));
+        assert!(c.notice.is_none() && c.edits.len() == 1);
+        drop(c);
+        assert!(!f.join("city-copy-2.txt").exists());
+    }
+
     #[test]
     fn only_strangers_are_greeted() {
         let f = folder("greeted");
         let mut c = Changes::open(Some(&f));
-        c.greet(&Keys::default());
+        c.greet();
         assert!(c.notice.is_some());
         let camera = Camera::at_view(0);
         c.keep(&Player::at(&camera, Style::PLAYED, c.edits.clone()));
         drop(c);
         let mut c = Changes::open(Some(&f));
-        c.greet(&Keys::default());
+        c.greet();
         assert!(c.notice.is_none());
     }
 

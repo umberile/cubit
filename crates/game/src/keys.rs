@@ -26,6 +26,8 @@ pub enum Action {
     LetDown,
     Rebuild,
     Mend,
+    Eat,
+    Warm,
     Look,
     Mute,
     Leave,
@@ -41,7 +43,7 @@ pub struct About {
 }
 
 impl Action {
-    pub const ALL: [Action; 18] = [
+    pub const ALL: [Action; 20] = [
         Action::Forward,
         Action::Back,
         Action::Left,
@@ -56,6 +58,8 @@ impl Action {
         Action::LetDown,
         Action::Rebuild,
         Action::Mend,
+        Action::Eat,
+        Action::Warm,
         Action::Look,
         Action::Mute,
         Action::Leave,
@@ -71,15 +75,17 @@ impl Action {
             Action::Right => a("Right", "key-right", "", KeyCode::KeyD),
             Action::Jump => a("Jump, and climb", "key-jump", "Hold it at a wall to climb. Without a body it takes you up.", KeyCode::Space),
             Action::Run => a("Run", "key-run", "Hold it.", KeyCode::ShiftLeft),
-            Action::Cage => a("Use a cage", "key-cage", "It takes you anywhere in the city.", KeyCode::KeyE),
+            Action::Cage => a("Use", "key-cage", "Take, read, light a brand, or go somewhere with a cage.", KeyCode::KeyE),
             Action::Lamp => a("Lamp", "key-lamp", "On and off.", KeyCode::KeyF),
             Action::Aim => About { usual: Input::Mouse(MouseButton::Right), ..a("Aim", "key-aim", "Hold it. The next four work while you do.", KeyCode::KeyQ) },
             Action::Break => a("Break", "key-break", "While you aim.", KeyCode::KeyB),
             Action::Seal => a("Wall up", "key-wall-up", "While you aim.", KeyCode::KeyC),
             Action::LetDown => a("Let down", "key-let-down", "While you aim.", KeyCode::KeyR),
             Action::Rebuild => a("Rebuild", "key-rebuild", "While you aim.", KeyCode::KeyT),
-            Action::Mend => a("Mend a wound", "key-mend", "With gold.", KeyCode::KeyG),
-            Action::Look => a("Look at your hands", "key-hands", "", KeyCode::KeyH),
+            Action::Mend => a("Bind a wound", "key-mend", "With a strip of linen.", KeyCode::KeyG),
+            Action::Eat => a("Eat", "key-eat", "Grey caps.", KeyCode::KeyQ),
+            Action::Warm => a("Warm yourself", "key-warm", "With a cell that is still warm.", KeyCode::KeyX),
+            Action::Look => a("Look at your hands", "key-hands", "And at what you need, carry and want.", KeyCode::KeyH),
             Action::Mute => a("Sound on and off", "key-mute", "", KeyCode::KeyM),
             Action::Leave => a("Leave your body", "key-leave-body", "You fly. The same key takes you back.", KeyCode::KeyV),
             Action::Down => a("Sink, without a body", "key-down", "", KeyCode::ControlLeft),

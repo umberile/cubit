@@ -34,11 +34,13 @@ pub struct Player {
     pub solids: Solids,
     pub wounds: Wounds,
     motion: Motion,
+    /// Something is in the right hand.
+    pub grips: bool,
     doing: Doing,
     /// Seconds since something broke.
     down: Option<f32>,
     /// Waking up somewhere else instead of where you fell.
-    lost: bool,
+    pub lost: bool,
     /// Seconds spent waiting for that place to be there.
     waits: Option<f32>,
     pub journey: Option<Journey>,
@@ -67,6 +69,7 @@ impl Player {
             solids: Solids::new(style, edits),
             wounds: Wounds::new(),
             motion: Motion::new(Doing::Idle),
+            grips: false,
             doing: Doing::Idle,
             down: None,
             lost: false,
@@ -153,6 +156,22 @@ impl Player {
         self.home.and_then(|h| h.landing(self.solids.style)).unwrap_or_else(gate)
     }
 
+    /// The eyes shut, and open again at the last cage.
+    pub fn carry_home(&mut self) {
+        (self.lost, self.down, self.journey) = (true, Some(0.0), None);
+        self.looking = false;
+    }
+
+    /// Ties up a wound with cloth.
+    pub fn bind(&mut self) -> bool {
+        let any = self.wounds.bind();
+        if any {
+            self.shows = 3.0;
+        }
+        any
+    }
+
+    /// Everything that is open is closed with gold.
     pub fn mend(&mut self) -> bool {
         let any = self.wounds.mend();
         if any {
@@ -229,7 +248,7 @@ impl Player {
         let pace = if self.body.stance == Stance::Ground { pace } else { 0.0 };
         // A step is longer at a run.
         self.strides += (self.body.walked - walked).max(0.0) / (0.45 + 0.24 * pace);
-        self.motion.follow(self.doing, pace, self.body.climbed, dt);
+        self.motion.follow(self.doing, self.grips, pace, self.body.climbed, dt);
         event
     }
 

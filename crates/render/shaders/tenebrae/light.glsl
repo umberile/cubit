@@ -24,3 +24,18 @@ vec3 fillOn(vec3 N, float powered, float inside, float height, float lit) {
     vec3 dark = SKY * (0.27 + 0.16 * N.y) + HEART * 0.07 * sat(-N.x);
     return mix(dark, mix(lower, upper, powered), lit) * mix(0.03, 1.0, inside);
 }
+
+// What the small lights give to a surface at `pos` that faces N.
+vec3 glowsOn(vec3 pos, vec3 N) {
+    vec3 sum = vec3(0.0);
+    for (int i = 0; i < 8; i += 2) {
+        float reach = F.glows[i].w;
+        if (reach <= 0.0) continue;
+        vec3 to = F.glows[i].xyz - pos;
+        float r = length(to);
+        if (r >= reach) continue;
+        float edge = 1.0 - r / reach;
+        sum += F.glows[i + 1].rgb * edge * edge * (0.25 + 0.75 * clamp(dot(N, to) / max(r, 1e-3), 0.0, 1.0)) / (0.12 + reach * reach * 0.0012 + r * r);
+    }
+    return sum;
+}

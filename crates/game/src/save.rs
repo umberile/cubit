@@ -12,6 +12,7 @@
 //!
 //! It holds no names, no folders, no dates and nothing about the computer.
 
+use crate::life::Life;
 use cubit_world::edits::GENERATOR;
 use cubit_world::power::{District, Orb};
 use cubit_world::{Change, Edits, Kind, PartId, Power};
@@ -26,8 +27,8 @@ use std::thread::JoinHandle;
 const FILE: &str = "city.txt";
 const TITLE: &str = "cubit save ";
 /// Raise it when an older program could not make sense of the file any more.
-/// 2: districts and orbs.
-const FORMAT: u32 = 2;
+/// 2: districts and orbs. 3: what somebody needs, carries and has read.
+const FORMAT: u32 = 3;
 
 #[derive(Clone, Debug, Default)]
 pub struct Save {
@@ -41,6 +42,9 @@ pub struct Save {
     pub home: Option<DVec3>,
     pub edits: Edits,
     pub power: Power,
+    pub life: Life,
+    /// From before anybody in here needed anything.
+    pub early: bool,
     /// Changes in the file that could not be read, or are of things this city does not have.
     pub lost: usize,
 }
@@ -129,6 +133,7 @@ impl Save {
         if let Some(home) = self.home {
             lines.push(format!("home = {}", place(home)));
         }
+        lines.extend(self.life.write());
         for (PartId { cell: c, part }, how) in self.edits.iter() {
             let kind = Kind::of(part).map_or("", Kind::name);
             lines.push(format!("change = {} {} {} {kind} {} {}", c.x, c.y, c.z, part & 7, how.name()));
@@ -143,7 +148,7 @@ impl Save {
             lines.push(format!("district = {side} {hall} {storey} {number} {}", how(*v, "lost")));
         }
         // If this is missing, so is something before it.
-        lines.push(format!("end = {}", self.edits.len() + orbs.len() + districts.len()));
+        lines.push(format!("end = {}", self.life.taken.len() + self.edits.len() + orbs.len() + districts.len()));
         lines.join("\r\n") + "\r\n"
     }
 
@@ -163,7 +168,10 @@ impl Save {
             if let Some(format) = line.strip_prefix(TITLE) {
                 titled = match format.parse::<u32>() {
                     Ok(f) if f > FORMAT => return Found::Newer,
-                    Ok(f) => f > 0,
+                    Ok(f) => {
+                        save.early = f < 3;
+                        f > 0
+                    }
                     Err(_) => false,
                 };
                 continue;
@@ -214,6 +222,11 @@ impl Save {
                     changes += 1;
                     district(value, &mut save.power)
                 }
+                "taken" if finished => {
+                    changes += 1;
+                    save.life.read("taken", value)
+                }
+                key if finished && Life::KEYS.contains(&key) => save.life.read(key, value),
                 "end" => {
                     end = value.parse::<usize>().ok();
                     end == Some(changes)
@@ -257,6 +270,8 @@ impl Keeper {
         keeper.folder = Some(folder.to_owned());
         let found = Save::from_file(&folder.join(FILE));
         let safe = match found {
+            // Only the city will be kept of an early one.
+            Found::Whole(ref s) if s.early => keeper.keep_copy(),
             Found::Nothing | Found::Whole(_) => true,
             Found::Damaged(_) | Found::Older(_) => keeper.keep_copy(),
             Found::Newer | Found::Unreadable => false,
@@ -395,6 +410,8 @@ mod tests {
 
     fn some() -> Save {
         let mut s = Save { feet: Some(DVec3::new(1_109_741.25, -0.0001, 14.5)), look: [-6.25, 9.0], wounds: Some([1, 2]), ..Save::default() };
+        s.life = Life { warmth: 0.5, likeness: 3, pack: [1, 2, 0], notes: 3, ember: true, attention: 0.25, mendings: 2, ..Life::default() };
+        s.life.taken.insert(([5980, 0, 0], 4));
         s.home = Some(DVec3::new(-3.0, 14_060.0, 3_031_040.125));
         let at = |x, z| IVec3::new(x, -1, z);
         for (cell, kind, place, how) in [
@@ -430,6 +447,7 @@ mod tests {
         let s = some();
         let Found::Whole(r) = Save::read(&s.write()) else { panic!("{}", s.write()) };
         assert_eq!(r.write(), s.write());
+        assert_eq!(r.life, s.life);
         assert!(r.feet.unwrap().distance(s.feet.unwrap()) < 1e-3 && r.home.unwrap().distance(s.home.unwrap()) < 1e-3);
         assert_eq!((r.look, r.wounds, r.edits.len(), r.lost), (s.look, s.wounds, 4, 0));
         assert!(matches!(Save::read(&Save::default().write()), Found::Whole(_)), "an empty one is a save too");

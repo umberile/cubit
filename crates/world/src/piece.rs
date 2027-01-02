@@ -19,7 +19,7 @@ impl Shape {
     pub const CRYSTAL: Shape = Shape(3);
     /// The first slot a style may fill with a shape of its own.
     pub const OWN: u8 = 4;
-    pub const COUNT: usize = 26;
+    pub const COUNT: usize = 29;
 }
 
 /// One placed shape, relative to its chunk's origin.

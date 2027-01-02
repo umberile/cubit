@@ -84,6 +84,31 @@ impl Page {
     }
 }
 
+/// Breaks a text into lines that are no longer than `width`.
+pub fn wrapped(text: &str, face: Face, size: f32, width: f32) -> Vec<String> {
+    static FONTS: std::sync::OnceLock<[Font; 2]> = std::sync::OnceLock::new();
+    let font = &FONTS.get_or_init(fonts)[face as usize];
+    let long = |word: &str| word.chars().map(|c| font.metrics(c, size.round().max(6.0)).advance_width).sum::<f32>();
+    let mut lines: Vec<(String, f32)> = Vec::new();
+    for word in text.split_whitespace() {
+        let (word_long, gap) = (long(word), long(" "));
+        match lines.last_mut() {
+            Some((line, used)) if *used + gap + word_long <= width => {
+                line.push(' ');
+                line.push_str(word);
+                *used += gap + word_long;
+            }
+            _ => lines.push((word.into(), word_long)),
+        }
+    }
+    lines.into_iter().map(|(line, _)| line).collect()
+}
+
+fn fonts() -> [Font; 2] {
+    let font = |bytes: &[u8]| Font::from_bytes(bytes, FontSettings { scale: 48.0, ..Default::default() }).expect("the fonts are part of the program");
+    [font(include_bytes!("../fonts/marcellus.ttf")), font(include_bytes!("../fonts/cinzel.ttf"))]
+}
+
 /// Mirrors `Quad` in shaders/page.glsl.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -121,12 +146,8 @@ pub struct Press {
 
 impl Press {
     pub fn new() -> Press {
-        let font = |bytes: &[u8]| Font::from_bytes(bytes, FontSettings { scale: 48.0, ..Default::default() }).expect("the fonts are part of the program");
         Press {
-            fonts: [
-                font(include_bytes!("../fonts/marcellus.ttf")),
-                font(include_bytes!("../fonts/cinzel.ttf")),
-            ],
+            fonts: fonts(),
             letters: HashMap::new(),
             sheet: vec![0; SHEET * SHEET],
             version: 1,
@@ -245,6 +266,18 @@ mod tests {
         let version = press.version;
         press.print(&page("Brightness", 30.0, Align::Middle));
         assert_eq!(press.version, version);
+    }
+
+    #[test]
+    fn a_long_text_is_broken_into_lines_that_fit() {
+        let text = "There is nothing to eat where it is clean. The stone takes your warmth and gives none back.";
+        let lines = wrapped(text, Face::Roman, 21.0, 300.0);
+        assert!(lines.len() > 2 && lines.join(" ") == text);
+        let mut press = Press::new();
+        for line in &lines {
+            let quads = press.print(&page(line, 21.0, Align::Left));
+            assert!(quads.iter().all(|q| q.rect[2] < 500.0 + 304.0), "{line}");
+        }
     }
 
     #[test]

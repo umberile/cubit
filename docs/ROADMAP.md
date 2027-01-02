@@ -58,22 +58,32 @@ One scene and seven 3D styles you can switch between while standing in it: Basil
 - [x] Sounds for the cage, and for what you change
 - [ ] Tune how long it takes, after people have played it
 
-Moved on: feeding a district from the reserve, and lighting a dark one again. They need something to do them with (M6).
+Moved on: feeding a district from the reserve, and lighting a dark one again. They need something to do them with (M7).
 
 **Done when** you can kill a district by living in it, and see it happen.
 
-## M5: Angels and likeness
+## M5: The loop · done
 
-- Measurers and Menders, following disorder to its source
-- Being mended: a first three steps of likeness, each a real trade, each another golden seam
-- The slower way to heal, which leaves black scars
-- The archangel: one appearance, which changes the city for good
+Needs, finds, two kinds of angels, likeness, something to fetch and two endings. It took the smallest useful part of M5 and M6 as they were planned before, so that there is a game to judge.
 
-**Done when** a tester hesitates before accepting help.
+- [x] Warmth and food, and things to find only where the city fails
+- [x] Measurers and Menders, following disorder to its source
+- [x] Being mended: each time a trade, and another golden seam
+- [x] Another way to heal, without gold
+- [x] A fire to carry out, notes that lead to it, a way to win and a way to lose
+- [ ] Tune all of it, after people have played it
 
-## M6: Jasper
+**Done when** you can win or lose, and know why.
 
-The first foundation, complete from the street to its floor. Survival needs, a few hand-built landmarks, and a beginning and an end. This is the first version for strangers to play.
+## M6: The archangel
+
+One appearance, built by hand, which changes the city for good.
+
+**Done when** nobody who met it wants to meet it again, and everybody tells somebody about it.
+
+## M7: Jasper
+
+The first foundation, complete from the street to its floor. A few hand-built landmarks, a reason to stay longer, and feeding or relighting a district from the reserve. This is the first version for strangers to play.
 
 ## Later
 

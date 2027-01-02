@@ -13,6 +13,8 @@ mod lattice;
 mod monolith;
 mod ossuary;
 
+pub use engraving::tenebrae::props;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum Style {

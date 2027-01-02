@@ -40,6 +40,9 @@ fn draw(r: &mut Renderer) {
         hands: None,
         closed: 0.0,
         districts: Default::default(),
+        actors: &[],
+        glows: Default::default(),
+        faded: 0.0,
     };
     r.render(&view, &Page::default()).unwrap();
 }

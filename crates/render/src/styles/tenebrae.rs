@@ -4,6 +4,8 @@
 //! Its statues are carved while the game is built (see `carve/`), and its stones are cut with templates
 //! (see `masonry.rs`).
 
+use glam::Vec3;
+use std::f32::consts::TAU;
 use super::{engraving, monolith, spirv, Look};
 use crate::masonry::{archway, door, fluted, handrail, hinges, jamb, moulding, ring, squared, turned, Profile};
 use crate::meshes::{Meshes, ShapeSet};
@@ -20,6 +22,10 @@ const JAMB: Shape = Shape(22);
 const RAIL: Shape = Shape(23);
 const DOOR: Shape = Shape(24);
 const HINGES: Shape = Shape(25);
+/// Only on what moves or can be taken.
+const BEAD: Shape = Shape(26);
+const TONGUE: Shape = Shape(27);
+const CAP: Shape = Shape(28);
 
 pub fn look() -> Look {
     Look {
@@ -50,6 +56,12 @@ fn shapes(m: &mut Meshes, set: &mut ShapeSet) {
     set.define(m, engraving::ORB, |m| monolith::sphere(m, 128, 64));
     set.define_far(m, engraving::ORB, |m| monolith::sphere(m, 64, 32));
 
+    set.define(m, BEAD, |m| monolith::sphere(m, 20, 10));
+    set.define(m, TONGUE, |m| blown(m, 20, 18, tongue));
+    set.define_far(m, TONGUE, |m| blown(m, 7, 6, tongue));
+    set.define(m, CAP, |m| blown(m, 24, 16, cap));
+    set.define_far(m, CAP, |m| blown(m, 8, 5, cap));
+
     set.define(m, engraving::ROUND, |m| archway(m, 36, true));
     set.define_far(m, engraving::ROUND, |m| archway(m, 14, false));
     set.define(m, JAMB, |m| jamb(m, true));
@@ -73,6 +85,48 @@ fn shapes(m: &mut Meshes, set: &mut ShapeSet) {
     set.define_far(m, HINGES, |m| hinges(m, false));
     set.define(m, BALUSTER, |m| turned(m, &baluster(3), 14));
     set.define_far(m, BALUSTER, |m| turned(m, &Profile::from(0.7, -1.0).line(0.9, -0.4).line(0.45, 0.4).line(0.8, 1.0), 5));
+}
+
+/// A round body along Y whose skin is given by an angle and a height, both from 0 to 1.
+fn blown(m: &mut Meshes, around: usize, rows: usize, at: impl Fn(f32, f32) -> Vec3) {
+    let mut ids = Vec::new();
+    for j in 0..=rows {
+        for i in 0..=around {
+            let (u, v) = (i as f32 / around as f32, j as f32 / rows as f32);
+            // At the very ends there is no slope to measure.
+            let (low, high) = ((v - 0.01).max(0.0), (v + 0.01).min(1.0));
+            let round = at(u + 0.01, v.clamp(0.02, 0.98)) - at(u - 0.01, v.clamp(0.02, 0.98));
+            let out = (at(u, high) - at(u, low)).cross(round).normalize_or(if v < 0.5 { Vec3::NEG_Y } else { Vec3::Y });
+            ids.push(m.vertex(at(u, v), Vec3::ZERO, out));
+        }
+    }
+    for j in 0..rows {
+        for i in 0..around {
+            let at = |i: usize, j: usize| ids[j * (around + 1) + i];
+            m.quad(at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j));
+        }
+    }
+}
+
+/// One tongue of a fire: round below, drawn out to a point above, and never straight.
+fn tongue(u: f32, v: f32) -> Vec3 {
+    let (sin, cos) = ((u + 0.18 * v) * TAU).sin_cos();
+    let wide = 2.05 * v.powf(0.42) * (1.0 - v).powf(0.95) * (1.0 + 0.10 * (1.0 - v) * ((u * 5.0) * TAU).sin());
+    let bend = 0.55 * v * v * (v * 4.4).sin();
+    Vec3::new(wide * 0.92 * cos + bend, v * 2.0 - 1.0, wide * 0.92 * sin + 0.25 * v * (v * 6.0).sin())
+}
+
+/// The cap of something that grows: a dome whose edge is rolled in, and hollow below.
+fn cap(u: f32, v: f32) -> Vec3 {
+    let (sin, cos) = (u * TAU).sin_cos();
+    let (r, y) = if v < 0.35 {
+        (v / 0.35 * 0.90, -0.35 - 0.5 * (v / 0.35).powi(2))
+    } else {
+        let (s, c) = ((v - 0.35) / 0.65 * std::f32::consts::FRAC_PI_2).sin_cos();
+        (c.max(0.0).powf(0.7) * (1.0 - 0.10 * (1.0 - s).powi(4)), -0.85 + 1.85 * s)
+    };
+    let wave = 1.0 + 0.05 * (u * TAU * 3.0 + 1.0).sin() * r;
+    Vec3::new(cos * r * wave, y, sin * r * wave)
 }
 
 /// (Half the width, Y). What a statue stands on, and upside down what a column carries.

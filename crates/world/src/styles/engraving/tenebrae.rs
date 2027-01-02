@@ -34,6 +34,10 @@ const RAIL: Shape = Shape(23);
 /// Two leaves of planks that fill the opening of a `ROUND` of the same size, and the ironwork on them.
 const DOOR: Shape = Shape(24);
 const HINGES: Shape = Shape(25);
+/// A small round thing, one tongue of a fire, and the cap of something that grows. See `props`.
+const BEAD: Shape = Shape(26);
+const TONGUE: Shape = Shape(27);
+const CAP: Shape = Shape(28);
 
 /// Turns a shape over, and keeps its front in front.
 const OVER: Quat = Quat::from_xyzw(0.0, 0.0, 1.0, 0.0);
@@ -607,4 +611,31 @@ fn gate(f: &mut Frame, tier: u8) {
         f.block(Ashlar, [0.0, (spring - H) / 2.0, s * (SPAN - 18.0)], [90.0, (spring + H) / 2.0, 20.0]);
     }
     f.block(Street, [0.0, -H - 2.0, 0.0], [H, 2.0, SPAN]);
+}
+
+/// What the game itself builds things from that move or can be taken.
+pub mod props {
+    use super::*;
+
+    pub const VEILED: Shape = super::VEILED;
+    pub const ORB: Shape = super::ORB;
+    pub const BEAD: Shape = super::BEAD;
+    pub const TONGUE: Shape = super::TONGUE;
+    pub const CAP: Shape = super::CAP;
+    pub const WING: Shape = super::WING;
+
+    pub const STONE: u8 = Rock as u8;
+    pub const MARBLE: u8 = Figure as u8;
+    pub const FEATHER: u8 = Feather as u8;
+    pub const IRON: u8 = Iron as u8;
+    pub const TIMBER: u8 = Timber as u8;
+    pub const LEAF: u8 = Light as u8;
+    /// Shines by itself: a fire, something golden, and a small lamp.
+    pub const FLAME: u8 = Flame as u8;
+    pub const SHINING: u8 = Flame as u8 | 1 << 4;
+    pub const LANTERN: u8 = Flame as u8 | 2 << 4;
+    pub const BLAZING: u8 = Flame as u8 | 3 << 4;
+    pub const GROWN: u8 = Cap as u8;
+    pub const CLOTH: u8 = Cloth as u8;
+    pub const PAPER: u8 = Cloth as u8 | 1 << 4;
 }

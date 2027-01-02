@@ -57,6 +57,8 @@ layout(buffer_reference, scalar, buffer_reference_align = 16) readonly buffer Fr
     vec4 districts[24];            // light, disorder, what is left in the orb, work: see `Near` in power.rs
     float firstDistrict;           // the number of the first one
     float worn;                    // 1 if any of them is not as it was made
+    vec4 glows[8];                 // small lights: where one is and how far it reaches, and then its colour
+    float faded;                   // how much of the colour red is gone
 };
 
 #ifndef OWN_PUSH

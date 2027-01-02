@@ -1,7 +1,7 @@
 //! Pictures without a window: for checking changes, and for machines with no screen.
 
-use crate::{camera::Camera, lamp, menu::{Leaf, Menu}, travel::Sheet, settings::Settings, streamer::Streamer, window::EXPOSURE, window::FOV_Y};
-use cubit_render::{Hands, Page, Renderer, Stats, View};
+use crate::{angels::Kind, life::Life, solid::Solids, story::Story, camera::Camera, lamp, menu::{Leaf, Menu}, travel::Sheet, settings::Settings, streamer::Streamer, window::EXPOSURE, window::FOV_Y};
+use cubit_render::{hand_width, Hands, Page, Renderer, Stats, View};
 use cubit_world::{Edits, Power, Style};
 use std::{fs::File, io::BufWriter, sync::Arc, time::Duration};
 
@@ -10,6 +10,8 @@ use std::{fs::File, io::BufWriter, sync::Arc, time::Duration};
 pub enum Open {
     Menu(Leaf),
     Sheet,
+    /// Something to read.
+    Story(crate::story::Leaf),
 }
 
 pub struct Shot<'a> {
@@ -27,19 +29,25 @@ pub struct Shot<'a> {
     pub hands: Option<Hands>,
     /// With something open.
     pub open: Option<Open>,
+    /// What somebody carries and needs.
+    pub life: Life,
+    /// With one of them so many metres ahead.
+    pub angel: Option<(Kind, f64)>,
+    /// With what you need and carry on the screen.
+    pub needs: bool,
     /// Leaving out what is behind walls.
     pub hiding: bool,
     pub settings: Settings,
 }
 
 pub fn take(shot: Shot) -> Result<(), String> {
-    let Shot { path, size: (width, height), camera, style, edits, power, lamp, turning, hands, open, hiding, settings } = shot;
+    let Shot { path, size: (width, height), camera, style, edits, power, lamp, turning, hands, open, life, angel, needs, hiding, settings } = shot;
     let mut renderer = Renderer::offscreen(width, height)?;
     renderer.set_resolution(settings.resolution());
     if hiding {
         renderer.set_hiding(true)?;
     }
-    let mut streamer = Streamer::new(style, edits);
+    let mut streamer = Streamer::new(style, edits.clone());
     // Look away while loading, so that waiting for uploads costs almost nothing to draw.
     let away = View {
         style,
@@ -54,6 +62,9 @@ pub fn take(shot: Shot) -> Result<(), String> {
         hands: None,
         closed: 0.0,
         districts: power.near(camera.position),
+        actors: &[],
+        glows: Default::default(),
+        faded: 0.0,
     };
     loop {
         streamer.update(camera.position, &mut renderer);
@@ -67,12 +78,29 @@ pub fn take(shot: Shot) -> Result<(), String> {
         }
     }
     let size = [width as f32, height as f32];
-    let page = match open {
+    let mut page = match open {
         Some(Open::Menu(leaf)) => Menu::at(leaf).page(&settings, size),
         Some(Open::Sheet) => Sheet::new(cubit_world::stops::Row::of(0, 0, 0).expect("the first hall").stop(0), [-1.0; 2], 0).page(size),
+        Some(Open::Story(leaf)) => Story::reading(leaf).page(&settings.keys, size).unwrap_or_default(),
         None => Page::default(),
     };
-    renderer.render(&View { position: camera.position, forward: camera.forward(), fov_y: FOV_Y, hands, ..away }, &page)?;
+    let mut story = Story::new();
+    let (mut actors, mut glows) = (Vec::new(), Default::default());
+    if style == Style::PLAYED {
+        let districts = power.near(camera.position);
+        let mut solids = Solids::new(style, edits);
+        let feet = camera.position - glam::DVec3::Y * crate::body::EYE;
+        solids.has_room(&crate::body::Body::standing(feet).capsule());
+        story.look_around(feet, &solids);
+        if let Some((kind, away)) = angel {
+            story.pose(kind, &camera, away);
+        }
+        glows = story.show(&life, &districts, &camera, hands.map(|h| (h.poses[0], hand_width(FOV_Y))), 3.0, &mut actors);
+        if needs {
+            story.print_all(&mut page, &life, &settings.keys, size);
+        }
+    }
+    renderer.render(&View { position: camera.position, forward: camera.forward(), fov_y: FOV_Y, hands, actors: &actors, glows, faded: life.faded(), ..away }, &page)?;
     let pixels = renderer.capture().expect("offscreen renderers can be captured");
 
     let fail = |e: &dyn std::fmt::Display| format!("Could not write {path}: {e}");

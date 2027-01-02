@@ -49,6 +49,19 @@ const LOOK: Hold = Hold {
     curl: [0.14, 0.10, 0.12, 0.16, 0.22],
     spread: 0.55,
 };
+/// Around something upright, with the thumb on top.
+const GRIP: Hold = Hold {
+    wrist: [0.215, -0.198, -0.300],
+    turn: [16.0, 14.0, -72.0],
+    elbow: [0.300, -0.36, -0.04],
+    curl: [0.62, 0.84, 0.86, 0.88, 0.90],
+    spread: 0.0,
+};
+
+/// What a hand in `GRIP` holds: where that is, and which way is up along it.
+pub fn held(p: &HandPose) -> (Vec3, Vec3) {
+    (p.wrist + p.turn * Vec3::new(0.004, -0.030, -0.088), p.turn * Vec3::new(-1.0, 0.10, -0.16).normalize())
+}
 
 impl Hold {
     fn pose(&self, left: bool) -> HandPose {
@@ -94,15 +107,23 @@ pub struct Motion {
 impl Motion {
     pub fn new(doing: Doing) -> Motion {
         let mut m = Motion { poses: [IDLE.pose(false), IDLE.pose(true)], sway: 0.0 };
-        m.follow(doing, 0.0, 0.0, 1.0e6);
+        m.follow(doing, false, 0.0, 0.0, 1.0e6);
+        m
+    }
+
+    /// The same with something in the right hand.
+    pub fn gripping(doing: Doing) -> Motion {
+        let mut m = Motion::new(doing);
+        m.follow(doing, true, 0.0, 0.0, 1.0e6);
         m
     }
 
     /// `climbed` is how many metres of wall have gone by, which decides whose turn it is to reach.
-    pub fn follow(&mut self, doing: Doing, pace: f32, climbed: f32, dt: f32) {
+    pub fn follow(&mut self, doing: Doing, grips: bool, pace: f32, climbed: f32, dt: f32) {
         for (i, pose) in self.poses.iter_mut().enumerate() {
             let left = i == 1;
             let hold = match doing {
+                _ if grips && !left => &GRIP,
                 Doing::Idle => &IDLE,
                 Doing::Running => &RUN,
                 Doing::Falling => &FALL,
@@ -192,6 +213,12 @@ impl Wounds {
         any
     }
 
+    /// Ties up the last one that is open. It heals by itself, and leaves no gold. False if nothing is open.
+    pub fn bind(&mut self) -> bool {
+        let last = ORDER.into_iter().rev().find(|&s| self.broken[s] && !self.mending[s]);
+        last.inspect(|&s| self.broken[s] = false).is_some()
+    }
+
     pub fn black(&self) -> usize {
         (0..SEAMS).filter(|&s| self.broken[s] && !self.mending[s]).count()
     }
@@ -204,6 +231,8 @@ impl Wounds {
         for s in 0..SEAMS {
             if self.broken[s] {
                 self.seams[s][0] = (self.seams[s][0] + dt / TEARS).min(1.0);
+            } else {
+                self.seams[s][0] = (self.seams[s][0] - dt / MENDS).max(0.0);
             }
             if self.mending[s] && self.seams[s][0] >= 1.0 {
                 self.seams[s][1] = (self.seams[s][1] + dt / MENDS).min(1.0);
@@ -232,6 +261,10 @@ mod tests {
         assert_eq!(w.seams[0], [1.0, 1.0]);
         assert_eq!(w.seams[3], [1.0, 1.0]);
         assert!(!w.mend());
+        // What is only tied up is gone, and can open again.
+        assert!(w.open() && w.bind() && !w.bind());
+        (0..400).for_each(|_| w.follow(0.01));
+        assert_eq!((w.black(), w.gold(), w.seams[1]), (0, 2, [0.0, 0.0]));
         while w.open() {}
         assert_eq!((w.black(), w.gold()), (SEAMS - 2, 2));
     }
@@ -240,7 +273,7 @@ mod tests {
     fn hands_come_to_rest_where_they_are_held() {
         let mut m = Motion::new(Doing::Falling);
         for _ in 0..300 {
-            m.follow(Doing::Looking, 0.0, 0.0, 0.01);
+            m.follow(Doing::Looking, false, 0.0, 0.0, 0.01);
         }
         let [right, left] = m.poses(0.0, 0.0, Doing::Looking);
         assert!((right.wrist - Vec3::from(LOOK.wrist)).length() < 0.01);

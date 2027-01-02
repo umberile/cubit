@@ -101,7 +101,7 @@ impl Ears {
     }
 
     /// Once per frame. Without a body only the city is heard.
-    pub fn follow(&mut self, eye: DVec3, districts: &Near, body: Option<(&Player, Option<Event>)>, dt: f32) {
+    pub fn follow(&mut self, eye: DVec3, districts: &Near, body: Option<(&Player, Option<Event>)>, [watched, hunted]: [f32; 2], dt: f32) {
         let here = shade(eye);
         let inward = here.inward as f64 / STADION;
         let number = (inward / LENGTH as f64).floor() as i32 - districts.first;
@@ -117,6 +117,8 @@ impl Ears {
             effort: 0.0,
             speed: 0.0,
             closed: 0.0,
+            watched,
+            hunted,
         };
         if let Some((player, event)) = body {
             for cue in self.heard.follow(player, event, dt) {
